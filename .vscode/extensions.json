@@ -1,0 +1,10 @@
+{
+    "recommendations": [
+        "julynx.project-actions",
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-vscode.cpptools"
+    ],
+    "unwantedRecommendations": [
+        "espressif.esp-idf-extension"
+    ]
+}

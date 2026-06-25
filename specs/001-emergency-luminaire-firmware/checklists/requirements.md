@@ -41,8 +41,48 @@
 - Constitution v2.0.0 divergences (auto-on in battery mode, led.load in battery mode,
   LoRa telemetry) documented in Assumptions for `/speckit-plan` follow-up.
 
+**Iteration 2** (2026-06-25): Strict LED/button behavior — all items still pass.
+
+- `btn.test` redefined from toggle to **momentary** (load ON only while held);
+  captured in FR-008, US2 scenario 4, strict matrix, SC-003 and QS-02.
+- `led.load` (charged) and `led.battery` (low) now apply in **both** modes
+  (FR-006, FR-007, strict matrix, QS-06); `led.status` remains mains-only (FR-005).
+- Added strict LED/button matrix as normative source of truth; new FR-012a/FR-012b
+  for `SPOTLIGHT.EN` default and battery-mode auto-on.
+- Battery-mode battery LED decision confirmed with user: ON only when low/critical.
+- Constitution amended to **v2.1.0** (momentary test + indicator LEDs in both
+  modes); downstream code conflicts recorded in spec Assumptions and plan.md.
+- Future error-LED sequences captured as out-of-scope Future note (no detailed
+  requirements yet) — does not block readiness.
+
+**Iteration 3** (2026-06-25): Sensor/GPIO bench coherence (US6) — all items pass.
+
+- US6 covers AC+battery absent, GPIO↔UART coherence, and extended bench diagnostics.
+- FR-028–FR-033 added (sensor absent band, UART mV fields, coherence, boot timing);
+  numbered after existing FR-027 to avoid collision with LoRa/panic FRs.
+- SC-009–SC-012 measurable without SDK/pin names; reference quickstart QS-13–QS-16.
+- Edge cases for J3 open, contradictory UART, and manual RST documented.
+- Assumptions clarify J1 vs USB power and bench calibration of `absent` thresholds.
+- No implementation details in spec body (mV field names are diagnostic contract,
+  not code structure).
+
+**Iteration 4** (2026-06-25): ADC pin swap bench correction — all items pass.
+
+- US6 scenario 7 and FR-034: `mains_mv`/`vbat_mv` must correlate with +12V rail and
+  J3 respectively; J1 AC voltage not read directly.
+- Bench evidence documented in Assumptions and conflict register (IO11=VBAT, IO8=+12V).
+- research.md §10 and quickstart QS-17 added.
+- Driver fix in `board_pins.h` — electrical function over KiCad index order.
+
+**Iteration 5** (2026-06-25): ADC thresholds and unified sample API — all items pass.
+
+- FR-035: single `board_adc_sample` API; no channel swap in application layer.
+- Mains enter 10 V / exit 9 V; absent-high 8.5 V documented in research §9–§10.
+- quickstart QS-17 updated with post-fix UART expectation and QS-15 fallback.
+- `SPOTLIGHT.EN` (IO14) verified independent of indicator LEDs in firmware; hardware
+  `SPOTLIGHT.GND` coupling is bench-only (research §9 GPIO validation).
+
 ## Notes
 
-- Ready for `/speckit-plan`.
-- Consider constitution bump to v2.1.0 during planning to align LoRa telemetry and
-  battery-mode auto-on rules.
+- Ready for hardware re-validation: QS-17 after re-flash with calibrated thresholds.
+- Constitution GPIO table may need revision after KiCad netlist reconciliation.

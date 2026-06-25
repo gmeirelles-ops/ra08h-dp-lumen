@@ -7,83 +7,76 @@
 
 #define ASSERT(cond) do { \
     if (!(cond)) { \
-        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        fprintf(stderr, "FALHA %s:%d: %s\n", __FILE__, __LINE__, #cond); \
         exit(1); \
     } \
 } while (0)
 
-/* Decode like the ra08h-dp-comm gateway: un-crypt then verify checksum. */
-static void assert_gateway_decodes(const uint8_t *frame, size_t len,
-                                   uint8_t exp_pid, uint8_t exp_flags, uint8_t exp_pct)
+static void assert_gateway_decodifica(const uint8_t *frame, size_t tamanho,
+                                      uint8_t id_esperado, uint8_t flags_esperadas, uint8_t pct_esperado)
 {
-    ASSERT(len == TELEMETRY_FRAME_LEN);
+    ASSERT(tamanho == TELEMETRY_FRAME_SIZE);
 
-    uint8_t buf[TELEMETRY_FRAME_LEN];
-    memcpy(buf, frame, len);
-    crypt(buf, (uint16_t)len); /* crypt is its own inverse (bitwise NOT) */
+    uint8_t buf[TELEMETRY_FRAME_SIZE];
+    memcpy(buf, frame, tamanho);
+    crypt(buf, (uint16_t)tamanho);
 
-    uint8_t cs = checksum_calc(&buf[1], TELEMETRY_PAYLOAD_LEN);
+    uint8_t cs = checksum_calc(&buf[1], TELEMETRY_PAYLOAD_SIZE);
     ASSERT(cs == buf[0]);
-    ASSERT(buf[1] == exp_pid);
-    ASSERT(buf[2] == exp_flags);
-    ASSERT(buf[3] == exp_pct);
+    ASSERT(buf[1] == id_esperado);
+    ASSERT(buf[2] == flags_esperadas);
+    ASSERT(buf[3] == pct_esperado);
 }
 
 int main(void)
 {
-    luminaire_state_t st;
+    luminaire_state_t state;
 
-    /* Case 1: mains present, load off, full battery. */
-    memset(&st, 0, sizeof(st));
-    st.mode = OPERATING_MODE_MAINS_PRESENT;
-    st.mains = MAINS_STATE_PRESENT;
-    st.load = LOAD_STATE_OFF;
+    memset(&state, 0, sizeof(state));
+    state.mode = OPERATING_MODE_AC_ACTIVE;
+    state.mains = MAINS_STATE_PRESENT;
+    state.load = LOAD_STATE_OFF;
 
-    telemetry_snapshot_t snap;
-    telemetry_snapshot_build(&snap, &st, 6700);
-    ASSERT(snap.product_id == 4);
-    ASSERT(snap.ac_present == true);
-    ASSERT(snap.load_on == false);
-    ASSERT(snap.battery_pct == 100);
+    telemetry_snapshot_t snapshot;
+    telemetry_snapshot_build(&snapshot, &state, 6700);
+    ASSERT(snapshot.product_id == 4);
+    ASSERT(snapshot.mains_present == true);
+    ASSERT(snapshot.load_on == false);
+    ASSERT(snapshot.battery_pct == 100);
 
-    uint8_t frame[TELEMETRY_FRAME_LEN];
-    size_t n = telemetry_encode(&snap, frame, sizeof(frame));
-    assert_gateway_decodes(frame, n, 4, TELEMETRY_FLAG_AC_PRESENT, 100);
+    uint8_t frame[TELEMETRY_FRAME_SIZE];
+    size_t n = telemetry_encode(&snapshot, frame, sizeof(frame));
+    assert_gateway_decodifica(frame, n, 4, TELEMETRY_FLAG_MAINS_PRESENT, 100);
 
-    /* Lock the exact wire bytes for this case (gateway compatibility). */
     ASSERT(frame[0] == (uint8_t)~0x97);
     ASSERT(frame[1] == (uint8_t)~0x04);
     ASSERT(frame[2] == (uint8_t)~0x01);
     ASSERT(frame[3] == (uint8_t)~0x64);
 
-    /* Case 2: battery mode, load on, ~50%. */
-    memset(&st, 0, sizeof(st));
-    st.mode = OPERATING_MODE_BATTERY_EMERGENCY;
-    st.mains = MAINS_STATE_ABSENT;
-    st.load = LOAD_STATE_ON;
-    telemetry_snapshot_build(&snap, &st, 6050);
-    ASSERT(snap.ac_present == false);
-    ASSERT(snap.load_on == true);
-    ASSERT(snap.battery_pct == 50);
-    n = telemetry_encode(&snap, frame, sizeof(frame));
-    assert_gateway_decodes(frame, n, 4, TELEMETRY_FLAG_LOAD_ON, 50);
+    memset(&state, 0, sizeof(state));
+    state.mode = OPERATING_MODE_BATTERY_EMERGENCY;
+    state.mains = MAINS_STATE_ABSENT;
+    state.load = LOAD_STATE_OFF;
+    telemetry_snapshot_build(&snapshot, &state, 6050);
+    ASSERT(snapshot.mains_present == false);
+    ASSERT(snapshot.load_on == false);
+    ASSERT(snapshot.battery_pct == 50);
+    n = telemetry_encode(&snapshot, frame, sizeof(frame));
+    assert_gateway_decodifica(frame, n, 4, 0, 50);
 
-    /* Case 3: both flags set. */
-    memset(&st, 0, sizeof(st));
-    st.mains = MAINS_STATE_PRESENT;
-    st.load = LOAD_STATE_ON;
-    telemetry_snapshot_build(&snap, &st, 5400);
-    ASSERT(snap.battery_pct == 0);
-    n = telemetry_encode(&snap, frame, sizeof(frame));
-    assert_gateway_decodes(frame, n,
-                           4, TELEMETRY_FLAG_AC_PRESENT | TELEMETRY_FLAG_LOAD_ON, 0);
+    memset(&state, 0, sizeof(state));
+    state.mains = MAINS_STATE_PRESENT;
+    state.load = LOAD_STATE_ON;
+    telemetry_snapshot_build(&snapshot, &state, 5400);
+    ASSERT(snapshot.battery_pct == 0);
+    n = telemetry_encode(&snapshot, frame, sizeof(frame));
+    assert_gateway_decodifica(frame, n,
+                              4, TELEMETRY_FLAG_MAINS_PRESENT | TELEMETRY_FLAG_LOAD_ON, 0);
 
-    /* Invalid args. */
-    ASSERT(telemetry_encode(&snap, frame, 2) == 0);
+    ASSERT(telemetry_encode(&snapshot, frame, 2) == 0);
     ASSERT(telemetry_encode(NULL, frame, sizeof(frame)) == 0);
 
-    /* Change detection. */
-    telemetry_trigger_t a = telemetry_trigger_from_state(&st);
+    telemetry_trigger_t a = telemetry_trigger_from_state(&state);
     telemetry_trigger_t b = a;
     ASSERT(telemetry_trigger_changed(&a, &b) == false);
     b.load = LOAD_STATE_OFF;

@@ -1,18 +1,21 @@
 # Implementation Plan: Emergency Luminaire Firmware
 
-**Branch**: `main` | **Date**: 2026-06-24 | **Spec**: [spec.md](./spec.md)
+**Branch**: `main` | **Date**: 2026-06-25 | **Spec**: [spec.md](./spec.md)
+
+**Variant**: **Dual mode** (AC-active + battery-emergency) — restored 2026-06-25 (Phase 12).
 
 **Input**: Feature specification from `specs/001-emergency-luminaire-firmware/spec.md`
 
 ## Summary
 
 Firmware for the Diponto **dp-lumen** emergency luminaire on **RA-08H** (ASR6601):
-operating-mode state machine (mains / battery emergency / deep-sleep protection), ADC
+operating-mode state machine (`AcActive` / `BatteryEmergency`),
 sensing for mains and battery, GPIO control of lamps and indicator LEDs, button
 handling with debounce, UART field diagnostics. Replaces legacy ESP-IDF scaffold.
 
 **Implementation scope (current phase):** User Story 1 (P1) + User Story 2 (P2) +
 UART diagnostics (FR-021) **+ User Story 3 (P3) LoRa P2P telemetry** (FR-017–FR-020)
+**+ User Story 4 (P4) Panic port from `ra08h-panic`** (FR-022–FR-027)
 **+ flashing tooling** (devcontainer + status-bar Build/Flash/Monitor buttons).
 
 **P3 LoRa (now active):** raw **LoRa P2P** uplink, wire-compatible with the
@@ -25,6 +28,16 @@ battery %, load state. Radio params and on-air framing in
 `make` / `make flash` in `sdk/ra08h-dp-lumen`, mirrored in `.vscode/tasks.json`.
 Monitor uses 115200 baud (dp-lumen diag UART), not the reference's 9600.
 
+**P4 Panic (planned):** additive port from `git@github.com:diponto/ra08h-panic.git`
+(reference in `vendor/ra08h-panic/`). Long-press `btn.power` (≥ 3 s) in battery mode;
+`status_flags` bit2 on existing 3-byte LoRa payload; TX priority over heartbeat.
+`sm_luminaria` behavior unchanged. See [research.md](./research.md) §8 and
+[vendor/ra08h-panic/PORT_MAP.md](../../vendor/ra08h-panic/PORT_MAP.md).
+
+**Nomenclatura do código (2026-06-25):** identificadores C em português — ver
+[nomenclatura-codigo.md](./nomenclatura-codigo.md). Tarefas e notas históricas podem
+citar nomes em inglês.
+
 ## Technical Context
 
 **Language/Version**: C11 (ASR6601 SDK / GCC ARM embedded)
@@ -36,8 +49,8 @@ for P3 P2P uplink
 
 **Storage**: N/A (no NVS in this phase)
 
-**Testing**: Pure-C unit tests for domain (`battery_band`, `button_policy`,
-`luminaire_sm`) and `protocol/telemetry_codec` + bench validation per
+**Testing**: Pure-C unit tests for domain (`faixa_bateria`, `politica_botao`,
+`sm_luminaria`) and `protocol/codec_telemetria` + bench validation per
 [quickstart.md](./quickstart.md); LoRa radio excluded from host tests via
 `DP_LUMEN_PLATFORM_STUB`
 
@@ -45,13 +58,17 @@ for P3 P2P uplink
 
 **Project Type**: Embedded firmware (single MCU)
 
-**Performance Goals**: Mains-to-battery transition ≤ 1 s (SC-002); button debounce
-50 ms; telemetry on change ≤ 60 s (SC-005); heartbeat 15 min (FR-019)
+**Performance Goals**: Mains-to-battery transition ≤ 1 s (SC-002); IO11 mains poll
+**1 s** (FR-036); app loop **50 ms** for debounce/LoRa; telemetry on change ≤ 60 s
+(SC-005); heartbeat 15 min (FR-019)
 
 **Constraints**: Fixed GPIO per constitution; analog charger not controlled by FW;
 LoRa is uplink-only P2P (no downlink, FR-020); secrets never in repo
 
-**Scale/Scope**: US1 + US2 + UART diag + P3 LoRa P2P uplink + flashing tooling
+**Scale/Scope**: US1 + US2 + UART diag + P3 LoRa P2P uplink + **US4 panic port** + flashing tooling
+
+**Reference firmware (read-only)**: `vendor/ra08h-panic/` — clone `diponto/ra08h-panic`
+for parity validation before implement.
 
 ### ADC threshold reference (10k/1k dividers, Vref = 3.3 V, 12-bit)
 
@@ -61,7 +78,6 @@ Formula: `V_adc = V_in / 11`, `counts = V_adc × 4095 / 3.3`
 |---|---|---|---|
 | VBAT charged | 6.7 V | 0.609 V | 756 |
 | VBAT low | 5.8 V | 0.527 V | 654 |
-| VBAT wake | 5.6 V | 0.509 V | 632 |
 | VBAT critical | 5.4 V | 0.491 V | 609 |
 | +12V mains | 12.0 V | 1.091 V | 1353 |
 | Mains enter (+11V) | 11.0 V | 1.000 V | 1241 |
@@ -73,10 +89,13 @@ Calibrate on hardware during `/speckit-implement`; see [research.md](./research.
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-Verify compliance with `.specify/memory/constitution.md` (dp-lumen v2.0.0):
+Verify compliance with `.specify/memory/constitution.md` (v2.4.0 **dual mode**):
 
 - [x] **Hardware contracts**: GPIO mapping RA-08H U6 unchanged; ADC dividers per schematic
-- [x] **Mode separation**: `btn.test` / `btn.power` mutual exclusion; `led.status` rules
+- [x] **Constitution v2.2.0**: deep sleep removed — done Phase 9
+- [x] **Constitution v2.4.0**: battery emergency restored — **done Phase 12**
+- [x] **Mode separation**: `btn.test` momentary with AC; `btn.power` toggle in battery
+- [x] **Strict behavior**: indicators in both modes; auto-on on grid loss
 - [x] **Load switching**: LED1/LED2 via `SPOTLIGHT.EN` (IO14) only
 - [x] **Charger**: firmware does not control analog charger
 - [x] **Architecture**: domain/protocol pure; radio isolated in `connectivity`
@@ -88,6 +107,7 @@ Verify compliance with `.specify/memory/constitution.md` (dp-lumen v2.0.0):
 - [x] **Build gate**: RA-08H / ASR6601 Tremo SDK (`make`); host stub + unit tests
 - [x] **Hardware validation**: quickstart.md covers ADC, buttons, load, modes, and
       LoRa uplink reception on the `ra08h-dp-comm` gateway
+- [ ] **Panic (US4)**: **deferred (AC-only)** — no battery mode for long-press gesture
 
 ## Project Structure
 
@@ -99,10 +119,11 @@ specs/001-emergency-luminaire-firmware/
 ├── research.md
 ├── data-model.md
 ├── quickstart.md
+├── nomenclatura-codigo.md
 ├── contracts/
 │   ├── uart-diagnostics.md
-│   └── telemetry-lora.md
-└── tasks.md              # Phase 2 — /speckit-tasks (not created here)
+│   └── telemetry-lora.md   # + status_flags bit2 panic_active (US4)
+└── tasks.md              # Phase 2 — /speckit-tasks
 ```
 
 ### Source Code (repository root)
@@ -110,30 +131,35 @@ specs/001-emergency-luminaire-firmware/
 ```text
 components/
 ├── domain/
-│   ├── luminaire_sm.c / luminaire_sm.h
-│   ├── battery_band.c / battery_band.h     # + battery_pct_from_mv()
-│   ├── button_policy.c / button_policy.h
-│   └── telemetry.c / telemetry.h           # NEW: snapshot + change detection (pure)
+│   ├── sm_luminaria.c / sm_luminaria.h
+│   ├── faixa_bateria.c / faixa_bateria.h     # + pct_bateria_de_mv()
+│   ├── politica_botao.c / politica_botao.h
+│   ├── telemetria.c / telemetria.h           # instantâneo + detecção de mudança (puro)
+│   ├── panic_sm.c / panic_sm.h             # NEW (US4): panic state machine
+│   └── panic_policy.c / panic_policy.h     # NEW (US4): long-press gesture
 ├── protocol/
-│   └── telemetry_codec.c / telemetry_codec.h   # NEW: encode + checksum + crypt (pure)
+│   └── codec_telemetria.c / codec_telemetria.h   # telemetria_codificar + checksum + crypt
 ├── connectivity/
-│   └── lora_radio.c / lora_radio.h         # NEW: SX126x P2P TX (device only)
+│   └── radio_lora.c / radio_lora.h         # SX126x P2P TX (device only)
 ├── drivers/
-│   ├── board_gpio.c / board_gpio.h
-│   ├── board_adc.c / board_adc.h
-│   └── debounce.c / debounce.h
+│   ├── placa_gpio.c / placa_gpio.h
+│   ├── placa_adc.c / placa_adc.h
+│   ├── pinos_placa.h
+│   └── antirruido.c / antirruido.h
 ├── platform/
-│   └── ra08h/              # SDK init (+LoRa clocks), sleep, UART, tick timer
+│   └── ra08h/              # plataforma_init, tick, UART
 └── diag/
-    └── uart_diag.c / uart_diag.h
+    ├── diag_uart.c / diag_uart.h
+    └── diag_loop.c / diag_loop.h
 main/
 └── main.c
 tests/
 └── unit/
-    ├── test_battery_band.c     # + battery_pct cases
-    ├── test_button_policy.c
-    ├── test_luminaire_sm.c
-    └── test_telemetry_codec.c  # NEW: frame/checksum/crypt vs gateway
+    ├── test_faixa_bateria.c
+    ├── test_politica_botao.c
+    ├── test_sm_luminaria.c
+    ├── test_codec_telemetria.c
+    └── test_placa_adc_filtro_rede.c
 
 # Tooling / build
 .devcontainer/devcontainer.json            # NEW: image ra08h-env, SDK at /sdk
@@ -153,16 +179,112 @@ only (radio excluded via `DP_LUMEN_PLATFORM_STUB`).
 | Phase | Deliverable | Status |
 |---|---|---|
 | 1 — Foundation | RA-08H toolchain, GPIO/ADC drivers, UART | Done |
-| 2 — P1+P2 | State machine, buttons, LEDs, deep sleep | Done |
+| 2 — P1+P2 | State machine, buttons, LEDs (deep sleep **removed** in Phase 7) | Done (sleep removal pending) |
 | 3 — Tooling | `.devcontainer`, Project Actions buttons, tasks.json | Planned |
-| 4 — P3 LoRa | `telemetry` snapshot, `telemetry_codec`, `lora_radio` P2P TX, Makefile/LoRa-SDK wiring, main-loop integration | Planned |
+| 4 — P3 LoRa | `telemetria`, `codec_telemetria`, `radio_lora` P2P TX, Makefile/LoRa-SDK wiring, main-loop integration | Done |
+| 5 — P4 Panic | `panic_sm`, `panic_policy`, telemetry bit2, lora TX arbiter, UART diag, host tests | Planned |
+| 6 — Strict behavior (v2.1.0) | `btn.test` momentary refactor, `led.load` both modes, `btn_test_held` input, UART/telemetry alignment, unit tests | Done |
+| 7 — No deep sleep | Remove `DeepSleepProtection`, `platform_sleep` from app path; critical band forces load OFF; constitution v2.2.0 | **Done** |
+| 8 — AC-only | Remove `BatteryEmergency`; `AcIdle` on grid loss; UART `mode=ac|idle`; constitution v2.3.0 | **Done** |
+| 9 — Supervisory loop | Non-blocking 50 ms loop; LoRa deferred from boot; QS-19 liveness; ADC mux fix documented §14 | **Done** |
+| 12 — Emergency restore | Restore `BatteryEmergency`; auto-on; power toggle; UART `mode=battery`; constitution v2.4.0 | **Done** |
+| 13 — Mains-loss fix | ADC filter rail=0 → absent; status LED off; LoRa guard on transition; QS-20 | **Done** |
+
+## Phase 9 — Supervisory loop / anti-freeze (planned 2026-06-25)
+
+**Trigger**: Bench report — LED stuck, UART frozen after first line, buttons dead,
+AC removal does not update outputs.
+
+**Root cause (hypothesis, [research.md](./research.md) §15)**:
+
+- Critical path (ADC/SM/GPIO/UART) coupled with LoRa boot TX or IRQ starvation.
+- `telemetry_service(..., force=true)` before `while (1)` in [main/main.c](../../main/main.c).
+- Outputs frozen = last `sm_luminaria_aplicar_saidas` never refreshed.
+
+**Design**:
+
+```text
+while (1) {
+  tick 50ms
+  ADC → antirruido → sm_luminaria_atualizar → aplicar_saidas → diag_uart_poll   // MUST always run
+  radio_lora_processar → servico_telemetria (non-blocking)                      // best-effort last
+}
+```
+
+- Remove pre-loop forced LoRa TX (FR-039).
+- Document Tremo ADC mux fix (§14) — already patched in `plataforma_init.c`; validate on bench.
+- QS-19: 30 s serial capture, AC on/off, btn.test held.
+
+**Code targets** (`/speckit-implement` T084+):
+
+- [main/main.c](../../main/main.c) — reorder loop, defer boot TX
+- [components/connectivity/radio_lora.c](../../components/connectivity/radio_lora.c) — ensure no blocking wait
+- [components/diag/diag_uart.c](../../components/diag/diag_uart.c) — optional `loop_ok` counter
+- [components/platform/ra08h/plataforma_init.c](../../components/platform/ra08h/plataforma_init.c) — ADC mux (done)
+
+## Phase 8 — AC-only (2026-06-25, done)
+
+**Trigger**: Product decision — firmware uses **only AC mode** (no battery emergency).
+
+**Design** ([research.md](./research.md) §13, [spec.md](./spec.md)):
+
+- `AcActive` (`AC_DETECT`=1): existing mains rules (US2).
+- `AcIdle` (`AC_DETECT`=0): lamps OFF, indicators OFF, buttons ignored; telemetry continues.
+- Remove FR-004 auto-on, FR-009 `btn.power` toggle, US4 panic.
+- UART: `mode=ac` / `mode=idle` (replaces `mains` / `battery`).
+
+**Code targets** (`/speckit-implement` Phase 10 / T075+):
+
+- `components/domain/luminaire_sm.c` / `.h`
+- `components/domain/button_policy.c` / `.h`
+- `components/diag/uart_diag.c`
+- `tests/unit/test_luminaire_sm.c`, `test_button_policy.c`
+- `specs/.../quickstart.md` QS-03, QS-04, QS-06, QS-07, QS-08
+
+## Phase 7 — Remove deep sleep (2026-06-25, done)
+
+**Trigger**: Product decision — hibernation at VBAT ≤ 5.4 V not required.
+
+**Design** ([research.md](./research.md) §12, [spec.md](./spec.md) FR-014/FR-015):
+
+- Two operating modes only: `MainsPresent`, `BatteryEmergency`.
+- `Critical` band: force `load` OFF; inhibit `btn.power` load toggle; panic inhibited.
+- MCU stays awake; UART heartbeat and LoRa telemetry continue.
+- Constitution v2.2.0 removes "except deep sleep" / "all indicators OFF in deep sleep".
+
+**Code targets** (implement via `/speckit-implement`):
+
+- `components/domain/luminaire_sm.c` / `.h`
+- `components/domain/button_policy.c` / `.h`
+- `main/main.c`
+- `components/diag/uart_diag.c`
+- `components/platform/ra08h/platform_sleep.c` (orphan or delete if unused)
+- `tests/unit/test_luminaire_sm.c`
+
+## Strict-behavior code conflicts (Phase 6 — resolved 2026-06-25)
+
+Implemented in `/speckit-implement`:
+
+- [components/domain/sm_luminaria.h](../../components/domain/sm_luminaria.h): `botao_teste_mantido`
+  level input; `test_session` removed.
+- [components/domain/sm_luminaria.c](../../components/domain/sm_luminaria.c): momentary test
+  via `aplicar_teste_momentaneo`; `led_carga` from charged band in any mode.
+- [components/drivers/antirruido.c](../../components/drivers/antirruido.c): `antirruido_pressionado()`.
+- [main/main.c](../../main/main.c): power edge + test held level wiring.
+- [tests/unit/test_sm_luminaria.c](../../tests/unit/test_sm_luminaria.c): QS-02 momentary,
+  QS-06 charged in battery mode, mains return clears load.
 
 ## Complexity Tracking
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |---|---|---|
-| Auto-on lamps in battery mode (FR-004) | Spec US1 — emergency lighting on grid loss | Manual-only toggle fails safety requirement |
-| Constitution v2.0.0 implied manual battery toggle only | Spec approved after constitution | Requires constitution v2.1.0 bump in separate task |
-| RF antenna-switch GPIO (`GPIOD_11`, `GPIOA_10`) not in constitution GPIO table | Required to drive the RA-08H module antenna switch for any LoRa TX | Pins are module-internal (not app I/O) and proven on the same module by `ra08h-dp-comm`; documented in research.md; confirm vs schematic on hardware |
-| `product_id = 4` hard-coded, no per-device id | Spec FR-017 — provisional product id pending definition | A full provisioning scheme is out of scope this version; tracked as a risk |
-| `crypt` (bitwise NOT) is obfuscation, not encryption | Required for byte-exact compatibility with the `ra08h-dp-comm` gateway | Real encryption would require a coordinated gateway change; out of scope |
+| AC-only (Phase 8) | Temporary simplification — **reverted Phase 12** | — |
+| Battery emergency (Phase 12) | Product requirement — auto-on + power toggle | AC-only rejected |
+| Supervisory loop (Phase 9) | Bench freeze — LoRa must not block GPIO/ADC/UART | Synchronous boot TX rejected |
+| Tremo ADC mux (§14) | CHAN_1/2 inverted vs KiCad ADC_IN0/1 on bench | GPIO pin swap rejected |
+| `btn.test` momentary | Product decision v2.1.0 | Toggle/latch rejected for maintenance test |
+| `led.*` in both modes (v2.4.0) | Emergency luminaire — indicators active in battery | AC-only gating rejected (Phase 12) |
+| RF antenna-switch GPIO (`GPIOD_11`, `GPIOA_10`) not in constitution GPIO table | Required for LoRa TX on RA-08H module | Documented in research.md |
+| `product_id = 4` hard-coded | FR-017 provisional | Full provisioning out of scope |
+| `crypt` (bitwise NOT) | Gateway wire compatibility | Real encryption out of scope |
+| Remove deep sleep (Phase 7) | Product decision | Stop3 hibernation rejected |

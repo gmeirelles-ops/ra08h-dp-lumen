@@ -1,7 +1,11 @@
 # Quickstart: Emergency Luminaire Firmware Validation
 
 **Feature**: `001-emergency-luminaire-firmware`  
-**Scope**: P1 + P2 + UART diagnostics + **P3 LoRa P2P uplink**
+**Scope**: US1 + US2 + UART diagnostics + **P3 LoRa P2P uplink** — US4 panic **deferred**
+
+> **UART (2026-06-25)**: linhas de diagnóstico em português — ver
+> [contracts/uart-diagnostics.md](./contracts/uart-diagnostics.md) e
+> [nomenclatura-codigo.md](./nomenclatura-codigo.md).
 
 ## Prerequisites
 
@@ -35,53 +39,55 @@ Flash only when explicitly authorized (requires user approval per AGENTS.md).
 1. Apply +12 V mains sense (or AC on J1).
 2. Set VBAT to 6.8 V.
 3. **Expect**: `led.status` ON; lamps OFF; `led.load` ON; `led.battery` OFF.
-4. UART: `mode=mains mains=1 batt=charged load=off`
+4. UART: `modo=rede rede=1 bateria=carregada carga=desligada led=101`
 
-### QS-02 — Test button toggle (SC-003, mains)
+### QS-02 — Test button momentary (SC-003, mains)
 
-1. With mains present, press `btn.test`.
-2. **Expect**: lamps ON.
-3. Press again → lamps OFF.
+1. With mains present, press and **hold** `btn.test`.
+2. **Expect**: lamps ON only while held.
+3. Release `btn.test` → lamps OFF immediately (no latch/toggle).
 4. Press `btn.power` → no effect; UART `btn=ignored:power`.
 
-### QS-03 — Grid loss, auto emergency (SC-002)
+### QS-03 — Grid loss, auto-on (SC-002)
 
 1. Start with mains on, lamps off.
-2. Remove mains within 1 s measurement window.
-3. **Expect**: lamps ON without button; `led.status` OFF within 1 s.
+2. Remove mains within 2 s measurement window.
+3. **Expect**: lamps ON automatically; `led_rede` OFF; `modo=bateria rede=0 carga=ligada`.
+4. Press `btn.test` → no effect (`btn=ignored:test`).
 
-### QS-04 — Power button on battery (SC-003)
+### QS-04 — Power button toggle in battery mode
 
-1. Mains off, VBAT 6.5 V, lamps on (auto).
-2. Press `btn.power` → lamps OFF.
+1. Start QS-03 (battery mode, lamps on).
+2. Press `btn.power` → lamps toggle OFF; UART `btn=power`.
 3. Press again → lamps ON.
-4. Press `btn.test` → no effect; UART `btn=ignored:test`.
+4. With mains on, press `btn.power` → no effect; UART `btn=ignored:power`.
 
-### QS-05 — Low battery indicator
+### QS-05 — Low battery indicator (both modes)
 
-1. Mains off or on.
+1. Mains **on**.
 2. Lower VBAT to 5.7 V.
 3. **Expect**: `led.battery` ON.
+4. Remove mains → `led.battery` remains ON in battery mode (`mode=battery`).
 
-### QS-06 — Charged indicator (mains only)
+### QS-06 — Charged indicator (both modes)
 
 1. Mains on, VBAT 6.8 V.
 2. **Expect**: `led.load` ON.
-3. Remove mains.
-4. **Expect**: `led.load` OFF (economy).
+3. Remove mains → `led.load` remains ON (`mode=battery`).
+4. Restore mains, lower VBAT below charged threshold.
+5. **Expect**: `led.load` OFF.
 
-### QS-07 — Deep sleep and wake
+### QS-07 — Critical band (AC and battery)
 
-1. Mains off, lower VBAT to 5.3 V.
-2. **Expect**: lamps OFF; low current (sleep); UART silent.
-3. **Wake A**: apply mains → normal mains mode (QS-01).
-4. **Wake B** (separate run): raise VBAT to 5.7 V without mains → battery
-   emergency, lamps ON.
+1. Mains **on**, lower VBAT to 5.3 V.
+2. **Expect**: `mode=ac batt=critical load=off led=010` (`led.battery` ON).
+3. Hold `btn.test` → lamps ON while held; release → OFF.
+4. Remove mains → `mode=battery batt=critical load=off`; `led.battery` ON; `btn.power` ignored.
 
 ### QS-08 — UART diagnostics (FR-021)
 
 1. Run QS-03 while capturing serial.
-2. **Expect**: line with `mode=battery` on transition; no secrets in output.
+2. **Expect**: line with `mode=battery mains=0` on transition.
 
 ### QS-09 — LoRa P2P uplink reception (FR-017, FR-018, SC-005)
 
@@ -90,18 +96,110 @@ Flash only when explicitly authorized (requires user approval per AGENTS.md).
 3. **Expect**: gateway prints a frame whose decoded payload (after un-`crypt` +
    checksum OK) is `product_id=4`, AC present (status bit0=1), `battery_pct ≈ 100`,
    load bit reflecting lamp state.
-4. Remove mains → lamps auto-on.
+4. Remove mains → lamps auto-on (QS-03).
 5. **Expect**: within ≤ 60 s, gateway prints a new frame with AC absent (bit0=0),
    load bit set, `battery_pct` per VBAT.
 6. Leave state unchanged for > 15 min.
 7. **Expect**: a heartbeat frame arrives (FR-019).
-8. Enter deep sleep (QS-07).
-9. **Expect**: no frames transmitted while in `DeepSleepProtection`.
+8. Lower VBAT to critical (QS-07).
+9. **Expect**: telemetry continues with `battery_pct=0`, load bit cleared.
+
+### QS-10 — Panic long-press (FR-022, SC-007, SC-008)
+
+1. Mains off, VBAT 6.5 V, panic idle.
+2. Short-press `btn.power` → lamps toggle (US1); UART `panic=idle`.
+3. Hold `btn.power` ≥ 3 s.
+4. **Expect**: UART `panic=active`; gateway frame with `status_flags` bit2 = 1 within ≤ 60 s.
+5. Wait 30 s.
+6. **Expect**: repeat frame with bit2 = 1 (FR-024).
+7. Long-press ≥ 3 s again.
+8. **Expect**: `panic=idle`; next uplink bit2 = 0.
+
+### QS-11 — Panic inhibited on mains (FR-026)
+
+1. Mains on, hold `btn.power` ≥ 3 s.
+2. **Expect**: no panic; UART `btn=ignored:power` for short press; `panic=idle`.
+
+### QS-12 — Panic vs emergency regression (US1)
+
+1. During `panic=active`, remove mains.
+2. **Expect**: lamps auto-on within 1 s (SC-002 unchanged).
+
+### QS-13 — AC on, battery absent (US6, SC-010)
+
+1. Connect AC on J1; leave J3 open (no battery pack).
+2. Reset module; capture serial for ≥ 2 s.
+3. **Expect UART**: `mode=mains mains=1 batt=absent load=off led=100` (status ON only).
+4. **Expect physical**: `led.status` ON; `led.load` OFF; lamps OFF.
+5. **Expect**: `batt` never `charged` after stabilization.
+
+### QS-14 — AC off, battery charged (US6)
+
+1. Remove mains; set VBAT to 6.8 V on J3.
+2. Reset; capture serial.
+3. **Expect UART**: `mode=battery mains=0 batt=charged load=on led=001`.
+4. **Expect physical**: `led.load` ON; lamps ON; `led.status` OFF.
+
+### QS-15 — LED triplet vs physical LEDs (SC-011)
+
+1. Run QS-01, QS-13, QS-14 while observing all three indicator LEDs.
+2. For each UART line, map `led=XYZ` digits to status / battery / load LEDs.
+3. **Expect**: 100% match between UART triplet and visible LED states.
+
+### QS-16 — ADC mV vs multimeter (SC-012)
+
+1. With AC on J1, measure **+12V rail** at test point (not AC voltage at J1).
+2. Measure J3 battery voltage with multimeter.
+3. Compare to `mains_mv` and `vbat_mv` in UART.
+4. **Expect**: `vbat_mv` within ±10% of J3 (e.g. ~6935 mV for 6.935 V pack);
+   `mains_mv` within ±10% of +12V rail (~10600–11300 mV typical with AC on J1).
+   J1 AC (127–130 V) does **not** appear in UART.
+
+### QS-17 — ADC channel assignment and mains detection (FR-034, FR-035)
+
+1. AC on J1, battery ~6.9 V on J3.
+2. **Expect UART** (within ~1 s of reset):
+
+   ```text
+   DP-LUMEN mode=mains mains=1 batt=charged load=off led=101 mains_mv=~11200 vbat_mv=~6730
+   ```
+
+3. **Expect physical**: status (blue) + load (green) indicator LEDs ON; lamps OFF.
+4. If `mains_mv` tracks battery and `vbat_mv` tracks rail, ADC pins are still swapped
+   — fail and check `board_pins.h` (IO8=VBAT, IO11=+12V).
+5. If UART shows `led=101` but indicator LEDs are off, run QS-15 (GPIO polarity);
+   `SPOTLIGHT.EN` does not drive indicator LEDs in firmware.
+
+### QS-18 — AC ↔ battery transition (FR-036)
+
+1. AC on J1, reset; wait for `mode=ac mains=1`.
+2. Disconnect J1; within **≤2 s** expect `mode=battery mains=0`, lamps ON, `led.status` OFF.
+3. `btn.power` toggles load; `btn.test` → ignored.
+4. Reconnect J1; within **≤2 s** expect `mode=ac mains=1`, lamps OFF, `led.status` ON.
+5. Hold `btn.test` → lamps ON while held; release → OFF.
+
+### QS-19 — Supervisory loop liveness (FR-037, FR-038, SC-013)
+
+1. AC on J1, open serial monitor 115200, reset.
+2. **Expect**: first line ≤ 2 s; then **heartbeat ~1 s** even if state unchanged (watch ≥ 30 s).
+3. Hold `btn.test` → lamps ON while held; UART `btn=test` on transition.
+4. Remove J1 → within **≤2 s** `mode=battery`, lamps ON, `led.status` OFF (not stuck on first state).
+5. Reconnect J1 → `mode=ac` within **≤2 s**.
+6. **Fail symptom**: UART silent after first line, buttons dead, LEDs frozen — loop blocked
+   (see research.md §15); re-flash after Phase 13 implement.
+
+### QS-20 — Grid loss with buttons, status LED off (FR-040/041)
+
+1. AC on J1; optionally hold `btn.test` then release (lamps OFF).
+2. Remove J1; within **≤2 s** expect `mode=battery mains=0`, `led` first digit `0`
+   (`led.status` OFF), lamps ON (auto-on).
+3. UART heartbeat continues ≥ 30 s; `btn.power` toggles load.
+4. **Fail**: `led.status` stays ON with `mains=0` or UART stops — mains filter bug (§17).
 
 ## Pass criteria
 
-All scenarios QS-01 through QS-09 pass on hardware. Unit tests for domain and
-`telemetry_codec` pass on host:
+All scenarios QS-01 through QS-19 pass on hardware. Unit tests for domain,
+`codec_telemetria`, and **`panic_sm`** pass on host:
 
 ```bash
 cmake -B build -S .
@@ -117,5 +215,7 @@ ctest --test-dir build --output-on-failure
 ## References
 
 - [data-model.md](./data-model.md) — states and transitions
+- [nomenclatura-codigo.md](./nomenclatura-codigo.md) — mapeamento inglês → português
 - [contracts/uart-diagnostics.md](./contracts/uart-diagnostics.md) — log format
-- [research.md](./research.md) — ADC thresholds
+- [contracts/telemetry-lora.md](./contracts/telemetry-lora.md) — LoRa payload incl. panic bit2
+- [vendor/ra08h-panic/PORT_MAP.md](../../vendor/ra08h-panic/PORT_MAP.md) — panic port map

@@ -1,18 +1,18 @@
 #include "button_policy.h"
 
-button_action_t button_policy_eval(button_source_t source, bool mains_present, bool deep_sleep)
+btn_action_t button_policy_eval(btn_source_t fonte, bool mains_present,
+                                    bool bateria_critica)
 {
-    if (deep_sleep) {
-        return BUTTON_ACTION_IGNORE;
+    if (fonte == BTN_SOURCE_POWER) {
+        if (mains_present || bateria_critica) {
+            return BTN_ACTION_IGNORE;
+        }
+        return BTN_ACTION_ACCEPT;
     }
 
-    if (source == BUTTON_SOURCE_TEST) {
-        return mains_present ? BUTTON_ACTION_ACCEPT : BUTTON_ACTION_IGNORE;
+    if (fonte == BTN_SOURCE_TEST) {
+        return mains_present ? BTN_ACTION_ACCEPT : BTN_ACTION_IGNORE;
     }
 
-    if (source == BUTTON_SOURCE_POWER) {
-        return mains_present ? BUTTON_ACTION_IGNORE : BUTTON_ACTION_ACCEPT;
-    }
-
-    return BUTTON_ACTION_IGNORE;
+    return BTN_ACTION_IGNORE;
 }

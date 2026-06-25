@@ -57,7 +57,7 @@ Fixed 3-byte payload (`PAYLOAD_LEN = 3`):
 | Offset | Field | Type | Description |
 |---|---|---|---|
 | 0 | `product_id` | uint8 | Product type id. **Provisional `4`** (not final). |
-| 1 | `status_flags` | uint8 | bit0 = AC present (1=mains), bit1 = load ON (1=lamps on). bits 2-7 reserved = 0 |
+| 1 | `status_flags` | uint8 | bit0 = AC present (1=mains), bit1 = load ON (1=lamps on), **bit2 = panic active (1=panic)**. bits 3-7 reserved = 0 |
 | 2 | `battery_pct` | uint8 | Battery charge 0–100 %, derived from VBAT (see mapping) |
 
 There is **no per-device unique id** in this version (risk: multiple devices with
@@ -100,13 +100,21 @@ base64 is only the gateway's UART-side encoding.
 
 ## Transmission triggers
 
-1. **On change**: when `OperatingMode`, `BatteryBand`, `LoadState`, or mains state
-   changes → uplink immediately (50 ms loop ⇒ well within SC-005 ≤ 60 s).
-2. **Heartbeat**: every **15 min** when no change (FR-019).
-3. **Deep sleep**: no transmission while in `DeepSleepProtection` (radio idle).
-4. **Failure**: a failed/timed-out TX MUST NOT block local emergency operation;
+1. **On change**: when `OperatingMode`, `BatteryBand`, `LoadState`, mains state,
+   or **`panic_active`** changes → uplink immediately (50 ms loop ⇒ well within SC-005 ≤ 60 s).
+2. **Panic repeat**: while `panic_active` = 1, uplink every **30 s** (FR-024) in
+   addition to on-change events.
+3. **Heartbeat**: every **15 min** when no change (FR-019).
+4. **Critical band**: transmission continues; `battery_pct` = 0 when VBAT ≤ 5.4 V;
+   load bit reflects forced OFF.
+5. **Failure**: a failed/timed-out TX MUST NOT block local emergency operation;
    the next trigger retries. Unlike the gateway bridge, dp-lumen does **not**
    `NVIC_SystemReset` on TxDone/timeout.
+
+### TX priority (device, US4)
+
+When multiple triggers coincide: **panic (immediate/repeat) > on-change telemetry >
+heartbeat**.
 
 ## Architecture mapping
 

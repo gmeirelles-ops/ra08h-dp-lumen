@@ -1,6 +1,8 @@
 #include "platform_uart.h"
 
 #include <stddef.h>
+#include <stdio.h>
+#include <string.h>
 
 #ifndef DP_LUMEN_PLATFORM_STUB
 #include "tremo_gpio.h"
@@ -27,18 +29,30 @@ void platform_uart_init(void)
 #endif
 }
 
-void platform_uart_write(const char *data, size_t len)
+void platform_boot_log(const char *module)
 {
-    if (data == NULL || len == 0) {
+    char linha[72];
+
+    if (module == NULL) {
+        return;
+    }
+
+    snprintf(linha, sizeof(linha), "DP-LUMEN BOOT module=%s ok\r\n", module);
+    platform_uart_write(linha, strlen(linha));
+}
+
+void platform_uart_write(const char *dados, size_t tamanho)
+{
+    if (dados == NULL || tamanho == 0) {
         return;
     }
 
 #ifdef DP_LUMEN_PLATFORM_STUB
-    fwrite(data, 1, len, stdout);
+    fwrite(dados, 1, tamanho, stdout);
     fflush(stdout);
 #else
-    for (size_t i = 0; i < len; i++) {
-        uart_send_data(CONFIG_DEBUG_UART, (uint8_t)data[i]);
+    for (size_t i = 0; i < tamanho; i++) {
+        uart_send_data(CONFIG_DEBUG_UART, (uint8_t)dados[i]);
     }
 #endif
 }

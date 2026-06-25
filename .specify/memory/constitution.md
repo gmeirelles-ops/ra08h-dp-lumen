@@ -1,28 +1,14 @@
 <!--
 Sync Impact Report
-- Version change: 1.0.0 → 2.0.0
+- Version change: 2.3.0 → 2.4.0
 - Modified principles:
-  - I. Hardware Contracts Are Stable (expanded with dp-lumen GPIO table)
-  - II. Spec First, Code Second (retained)
-  - III. Field Diagnosability Is Required (adapted for UART/RA-08H)
-  - IV. Embedded Clean Architecture → V. Embedded Clean Architecture (RA-08H)
-  - V. Validation Before Done (RA-08H toolchain gate)
-- Added principles:
-  - II. Emergency Luminaire Safety & Mode Separation (new)
-- Removed sections:
-  - Template Constraints (ESP32-family generic)
-- Added sections:
-  - Product & Hardware Constraints
-- Templates:
-  - .specify/templates/plan-template.md ✅ updated
-  - .specify/templates/spec-template.md ✅ updated
-  - .specify/templates/tasks-template.md ✅ updated
-  - README.md ✅ updated
-  - AGENTS.md ✅ updated
-- Deferred TODOs:
-  - TODO(ADC_THRESHOLDS): Calibrate exact VBAT voltages for 10% low-battery
-    and "charged" states in /speckit-specify using UP645 datasheet and
-    schematic divider values (provisional: low ≤5.9V, charged ≥6.4V).
+  - II. Emergency Luminaire Safety & Mode Separation:
+    - Restored **battery-emergency** operating mode (reverts AC-only v2.3.0)
+    - Auto-on on grid loss; `btn.power` toggle in battery mode
+    - Indicator LEDs (`led.battery`, `led.load`) active in both modes
+- Added principles: none
+- Removed sections: AC-only / AcIdle safe-idle rules
+- Downstream: Phase 12 implement restores BatteryEmergency in luminaire_sm
 -->
 
 # dp-lumen Constitution
@@ -61,29 +47,39 @@ programming header J2 (UART, BOOT, RST) are part of the same contract.
 
 ### II. Emergency Luminaire Safety & Mode Separation
 
-The firmware MUST distinguish **mains-present** and **battery-only** operating
-modes using ADC-based mains detection (`ADC_IN0` / +12V rail).
+The firmware MUST separate **AC-active** and **battery-emergency** operating
+modes based on mains detection (`ADC_IN0` / +12V rail on IO11).
 
-**Mains-present mode** (grid power available):
+**AC-active** (grid power available, `AC_DETECT` = 1):
 
 - `led.status` MUST be ON.
-- `btn.test` MUST toggle LED1/LED2 load ON/OFF (test function).
+- `btn.test` MUST drive LED1/LED2 load ON **only while held** (momentary lamp
+  test); releasing `btn.test` MUST turn the load OFF. It MUST NOT latch/toggle.
 - `btn.power` MUST be ignored.
 - Battery charging is handled by analog hardware (LM317 + VIPer22); firmware
   MUST NOT attempt to control the charger.
 
-**Battery-only mode** (no grid power):
+**Battery-emergency** (no grid power, `AC_DETECT` = 0):
 
 - `led.status` MUST be OFF.
-- `btn.power` MUST toggle LED1/LED2 load ON/OFF.
+- On transition from AC-active (without active `btn.test`), `SPOTLIGHT.EN` MUST
+  turn ON automatically (emergency illumination).
+- If grid is lost while `btn.test` is held, the momentary test ends and
+  `SPOTLIGHT.EN` MUST turn OFF (no auto-on until normal battery rules apply).
+- `btn.power` MUST toggle `SPOTLIGHT.EN` ON/OFF (except in critical band).
 - `btn.test` MUST be ignored.
+- Battery voltage MUST continue to be sampled for indicators and telemetry.
 
-**Indicator LEDs** (evaluated continuously from `ADC_IN1` / VBAT):
+**Indicator LEDs** (from `ADC_IN1` / VBAT in **both** modes):
 
 - `led.battery` MUST be ON when battery state-of-charge is below **10%**
   (derived from VBAT; exact voltage thresholds calibrated in spec).
 - `led.load` MUST be ON when battery is considered **charged** (threshold
   calibrated in spec).
+
+When battery is in the **critical** band (VBAT ≤ 5.4 V), `SPOTLIGHT.EN` MUST
+remain OFF except during an active momentary `btn.test` with grid present.
+`btn.power` MUST NOT turn the load ON in critical band.
 
 Load switching MUST go through `SPOTLIGHT.EN` only. Mode transitions MUST
 leave load and indicators in a safe, deterministic state.
@@ -175,4 +171,4 @@ Versioning policy:
 - **MINOR**: new principle or materially expanded product guidance.
 - **PATCH**: clarifications, wording, non-semantic refinements.
 
-**Version**: 2.0.0 | **Ratified**: 2026-06-24 | **Last Amended**: 2026-06-24
+**Version**: 2.4.0 | **Ratified**: 2026-06-24 | **Last Amended**: 2026-06-25

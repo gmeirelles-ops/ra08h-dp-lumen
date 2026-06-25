@@ -29,6 +29,14 @@ target_sources(test_battery_band PRIVATE ${DOMAIN_DIR}/battery_band.c)
 add_domain_test(test_button_policy test_button_policy.c)
 target_sources(test_button_policy PRIVATE ${DOMAIN_DIR}/button_policy.c)
 
+add_executable(test_board_adc_mains_filter test_board_adc_mains_filter.c
+    ${DRIVERS_DIR}/board_adc.c
+)
+target_link_libraries(test_board_adc_mains_filter PRIVATE test_support)
+target_include_directories(test_board_adc_mains_filter PRIVATE ${DRIVERS_DIR} ${PLATFORM_DIR})
+target_compile_definitions(test_board_adc_mains_filter PRIVATE DP_LUMEN_PLATFORM_STUB=1)
+add_test(NAME test_board_adc_mains_filter COMMAND test_board_adc_mains_filter)
+
 add_executable(test_luminaire_sm test_luminaire_sm.c
     ${DOMAIN_DIR}/luminaire_sm.c
     ${DOMAIN_DIR}/battery_band.c

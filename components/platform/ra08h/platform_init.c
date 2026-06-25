@@ -13,23 +13,24 @@
 
 #define DP_GPIO_PORT GPIOA
 
-static adc_sample_chan_t pin_to_adc_chan(board_gpio_pin_t pin)
+static float s_adc_ganho = 1.0f;
+static float s_adc_dco;
+
+static adc_sample_chan_t pino_para_canal_adc(board_gpio_pin_t pino)
 {
-    if (pin == BOARD_GPIO_ADC_MAINS) {
-        return ADC_SAMPLE_CHAN_2;
+    if (pino == BOARD_GPIO_ADC_MAINS) {
+        return ADC_SAMPLE_CHAN_1;
     }
-    return ADC_SAMPLE_CHAN_1;
+    return ADC_SAMPLE_CHAN_2;
 }
 
 void platform_init(void)
 {
-    /* 32k oscillator for the RTC used by the LoRa radio timers. */
     rcc_enable_oscillator(RCC_OSC_XO32K, true);
 
     rcc_set_adc_clk_source(RCC_ADC_CLK_SOURCE_RCO48M);
     rcc_enable_peripheral_clk(RCC_PERIPHERAL_GPIOA, true);
     rcc_enable_peripheral_clk(RCC_PERIPHERAL_GPIOB, true);
-    /* GPIOD hosts the RA-08H RF antenna-switch control (see lora_config.h). */
     rcc_enable_peripheral_clk(RCC_PERIPHERAL_GPIOD, true);
     rcc_enable_peripheral_clk(RCC_PERIPHERAL_ADC, true);
     rcc_enable_peripheral_clk(RCC_PERIPHERAL_UART0, true);
@@ -39,12 +40,26 @@ void platform_init(void)
     rcc_enable_peripheral_clk(RCC_PERIPHERAL_SAC, true);
 
     platform_uart_init();
+    platform_boot_log("platform_uart");
+
     platform_gpio_init();
+    platform_boot_log("platform_gpio");
+
     platform_adc_init();
+    platform_boot_log("platform_adc");
+
+    platform_boot_log("platform");
 }
 
 void platform_gpio_init(void)
 {
+    gpio_set_iomux(DP_GPIO_PORT, GPIO_PIN_4, 0);
+    gpio_set_iomux(DP_GPIO_PORT, GPIO_PIN_5, 0);
+    gpio_set_iomux(DP_GPIO_PORT, GPIO_PIN_7, 0);
+    gpio_set_iomux(DP_GPIO_PORT, GPIO_PIN_9, 0);
+    gpio_set_iomux(DP_GPIO_PORT, GPIO_PIN_14, 0);
+    gpio_set_iomux(DP_GPIO_PORT, GPIO_PIN_15, 0);
+
     gpio_init(DP_GPIO_PORT, GPIO_PIN_4, GPIO_MODE_OUTPUT_PP_LOW);
     gpio_init(DP_GPIO_PORT, GPIO_PIN_5, GPIO_MODE_OUTPUT_PP_LOW);
     gpio_init(DP_GPIO_PORT, GPIO_PIN_7, GPIO_MODE_OUTPUT_PP_LOW);
@@ -56,39 +71,74 @@ void platform_gpio_init(void)
     gpio_init(DP_GPIO_PORT, GPIO_PIN_11, GPIO_MODE_ANALOG);
 }
 
-bool platform_gpio_read(board_gpio_pin_t pin)
+bool platform_gpio_read(board_gpio_pin_t pino)
 {
-    gpio_level_t level = gpio_read(DP_GPIO_PORT, (uint8_t)pin);
-    return level == GPIO_LEVEL_LOW;
+    gpio_level_t nivel = gpio_read(DP_GPIO_PORT, (uint8_t)pino);
+    return nivel == GPIO_LEVEL_LOW;
 }
 
-void platform_gpio_write(board_gpio_pin_t pin, bool high)
+bool platform_gpio_is_high(board_gpio_pin_t pino)
 {
-    gpio_write(DP_GPIO_PORT, (uint8_t)pin,
-               high ? GPIO_LEVEL_HIGH : GPIO_LEVEL_LOW);
+    gpio_level_t nivel = gpio_read(DP_GPIO_PORT, (uint8_t)pino);
+    return nivel == GPIO_LEVEL_HIGH;
+}
+
+void platform_gpio_write(board_gpio_pin_t pino, bool alto)
+{
+    gpio_write(DP_GPIO_PORT, (uint8_t)pino,
+               alto ? GPIO_LEVEL_HIGH : GPIO_LEVEL_LOW);
 }
 
 void platform_adc_init(void)
 {
+    adc_get_calibration_value(false, &s_adc_ganho, &s_adc_dco);
+
     adc_init();
     adc_config_clock_division(20);
     adc_config_conv_mode(ADC_CONV_MODE_SINGLE);
     adc_enable(true);
+
+    for (int i = 0; i < 4; i++) {
+        (void)platform_adc_read(BOARD_GPIO_ADC_BATTERY);
+        (void)platform_adc_read(BOARD_GPIO_ADC_MAINS);
+    }
 }
 
-uint16_t platform_adc_read(board_gpio_pin_t pin)
+uint32_t platform_adc_counts_to_input_mv(uint16_t contagens)
 {
-    adc_sample_chan_t chan = pin_to_adc_chan(pin);
-
-    adc_config_sample_sequence(ADC_SAMPLE_SEQ_CHAN_0, chan);
-    adc_start(true);
-
-    while (!adc_get_interrupt_status(ADC_ISR_EOC)) {
+    if (contagens == 0) {
+        return 0;
     }
 
-    uint16_t value = adc_get_data();
+    float pin_v = ((1.2f / 4096.0f) * (float)contagens - s_adc_dco) / s_adc_ganho;
+    if (pin_v < 0.0f) {
+        pin_v = 0.0f;
+    }
+
+    return (uint32_t)(pin_v * 1000.0f);
+}
+
+uint16_t platform_adc_read(board_gpio_pin_t pino)
+{
+    adc_sample_chan_t canal = pino_para_canal_adc(pino);
+
+    adc_clear_interrupt_status(ADC_ISR_EOC);
+    adc_config_sample_sequence(ADC_SAMPLE_SEQ_CHAN_0, canal);
+    adc_start(true);
+
+    uint32_t timeout = 1000000U;
+    while (!adc_get_interrupt_status(ADC_ISR_EOC) && timeout > 0U) {
+        timeout--;
+    }
+
+    uint16_t valor = 0;
+    if (timeout > 0U) {
+        valor = adc_get_data();
+    }
+
+    adc_clear_interrupt_status(ADC_ISR_EOC);
     adc_start(false);
-    return value;
+    return valor;
 }
 
 #else
@@ -101,33 +151,53 @@ uint16_t platform_adc_read(board_gpio_pin_t pin)
 void platform_init(void)
 {
     platform_uart_init();
+    platform_boot_log("platform_uart");
+
     platform_gpio_init();
+    platform_boot_log("platform_gpio");
+
+    platform_boot_log("platform");
 }
 
 void platform_gpio_init(void)
 {
 }
 
-bool platform_gpio_read(board_gpio_pin_t pin)
+bool platform_gpio_read(board_gpio_pin_t pino)
 {
-    (void)pin;
+    (void)pino;
     return false;
 }
 
-void platform_gpio_write(board_gpio_pin_t pin, bool high)
+bool platform_gpio_is_high(board_gpio_pin_t pino)
 {
-    (void)pin;
-    (void)high;
+    (void)pino;
+    return false;
+}
+
+void platform_gpio_write(board_gpio_pin_t pino, bool alto)
+{
+    (void)pino;
+    (void)alto;
 }
 
 void platform_adc_init(void)
 {
 }
 
-uint16_t platform_adc_read(board_gpio_pin_t pin)
+uint16_t platform_adc_read(board_gpio_pin_t pino)
 {
-    (void)pin;
+    (void)pino;
     return 0;
+}
+
+uint32_t platform_adc_counts_to_input_mv(uint16_t contagens)
+{
+    if (contagens == 0) {
+        return 0;
+    }
+    uint32_t pin_mv = ((uint32_t)contagens * 3300U) / 4095U;
+    return pin_mv;
 }
 
 #endif

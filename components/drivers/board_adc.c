@@ -1,106 +1,239 @@
 #include "board_adc.h"
 
+#include <stddef.h>
+
 #include "board_pins.h"
 #include "platform_init.h"
+#include "platform_tick.h"
 
-#define MAINS_STABLE_TICKS (BOARD_ADC_MAINS_STABLE_MS / BOARD_ADC_TICK_MS)
+#define REDE_POLLS_ESTAVEIS 3
 
-typedef struct {
-    bool present;
-    uint8_t stable_count;
-    bool candidate_present;
-} mains_filter_t;
+static uint32_t s_bateria_filtrada_mv;
+static bool s_bateria_filtrada_pronta;
 
-static mains_filter_t s_mains_filter;
-
-#ifdef DP_LUMEN_PLATFORM_STUB
-static uint32_t s_stub_vbat_mv = 7000;
-static uint32_t s_stub_mains_mv = 12000;
-#endif
-
-static uint32_t counts_to_input_mv(uint16_t counts)
+static uint32_t filtrar_battery_mv(uint32_t bruto)
 {
-    uint32_t adc_mv = ((uint32_t)counts * BOARD_ADC_VREF_MV) / 4095;
-    return adc_mv * BOARD_ADC_DIVIDER_RATIO;
+    if (!s_bateria_filtrada_pronta) {
+        s_bateria_filtrada_mv = bruto;
+        s_bateria_filtrada_pronta = true;
+        return bruto;
+    }
+
+    s_bateria_filtrada_mv = ((s_bateria_filtrada_mv * 7u) + bruto) / 8u;
+    return s_bateria_filtrada_mv;
 }
 
-static uint16_t read_channel_avg(board_gpio_pin_t pin)
+typedef struct {
+    bool presente;
+    uint8_t contagem_estavel;
+    bool candidato_presente;
+} filtro_rede_t;
+
+static filtro_rede_t s_filtro_rede;
+static uint32_t s_ultimo_poll_rede_ms;
+static bool s_poll_rede_forcado;
+static bool s_rede_ja_pollada;
+static uint32_t s_trilho_mv_em_cache;
+static bool s_mains_present_em_cache;
+static bool s_ultima_amostra_poll_rede;
+
+#ifdef DP_LUMEN_PLATFORM_STUB
+static uint32_t s_stub_battery_mv = 7000;
+static uint32_t s_stub_rede_mv = 12000;
+#endif
+
+static uint32_t contagens_para_mv_entrada(uint16_t contagens)
 {
-    uint32_t sum = 0;
+#ifdef DP_LUMEN_PLATFORM_STUB
+    uint32_t adc_mv = ((uint32_t)contagens * BOARD_ADC_VREF_MV) / 4095;
+    return adc_mv * BOARD_ADC_DIVIDER_RATIO;
+#else
+    return platform_adc_counts_to_input_mv(contagens) * BOARD_ADC_DIVIDER_RATIO;
+#endif
+}
+
+static uint16_t ler_canal_media(board_gpio_pin_t pino)
+{
+    uint32_t soma = 0;
+    unsigned validas = 0;
 
     for (int i = 0; i < BOARD_ADC_SAMPLES; i++) {
 #ifdef DP_LUMEN_PLATFORM_STUB
-        (void)pin;
-        if (pin == BOARD_GPIO_ADC_VBAT) {
-            sum += (s_stub_vbat_mv / BOARD_ADC_DIVIDER_RATIO) * 4095 / BOARD_ADC_VREF_MV;
+        (void)pino;
+        if (pino == BOARD_GPIO_ADC_BATTERY) {
+            soma += (s_stub_battery_mv / BOARD_ADC_DIVIDER_RATIO) * 4095 / BOARD_ADC_VREF_MV;
         } else {
-            sum += (s_stub_mains_mv / BOARD_ADC_DIVIDER_RATIO) * 4095 / BOARD_ADC_VREF_MV;
+            soma += (s_stub_rede_mv / BOARD_ADC_DIVIDER_RATIO) * 4095 / BOARD_ADC_VREF_MV;
         }
+        validas++;
 #else
-        sum += platform_adc_read(pin);
+        uint16_t amostra = platform_adc_read(pino);
+        if (amostra == 0) {
+            continue;
+        }
+        soma += amostra;
+        validas++;
 #endif
     }
 
-    return (uint16_t)(sum / BOARD_ADC_SAMPLES);
+    if (validas == 0) {
+        return 0;
+    }
+
+    return (uint16_t)(soma / validas);
 }
 
-static void update_mains_filter(uint32_t mains_mv)
+static uint32_t ler_battery_mv_bruto(void)
 {
-    bool candidate;
+    uint16_t contagens = ler_canal_media(BOARD_GPIO_ADC_BATTERY);
+    return contagens_para_mv_entrada(contagens);
+}
 
-    if (s_mains_filter.present) {
-        candidate = mains_mv > BOARD_ADC_MAINS_EXIT_MV;
+static uint32_t ler_rede_mv_bruto(void)
+{
+    uint16_t contagens = ler_canal_media(BOARD_GPIO_ADC_MAINS);
+    return contagens_para_mv_entrada(contagens);
+}
+
+static void atualizar_filtro_rede(uint32_t trilho_mv)
+{
+    bool candidato;
+
+    if (trilho_mv < BOARD_ADC_MIN_VALID_MV) {
+        candidato = false;
+    } else if (s_filtro_rede.presente) {
+        candidato = trilho_mv > BOARD_ADC_MAINS_EXIT_MV;
     } else {
-        candidate = mains_mv >= BOARD_ADC_MAINS_ENTER_MV;
+        candidato = trilho_mv >= BOARD_ADC_MAINS_ENTRY_MV;
     }
 
-    if (candidate == s_mains_filter.candidate_present) {
-        if (s_mains_filter.stable_count < MAINS_STABLE_TICKS) {
-            s_mains_filter.stable_count++;
+    if (candidato == s_filtro_rede.candidato_presente) {
+        if (s_filtro_rede.contagem_estavel < REDE_POLLS_ESTAVEIS) {
+            s_filtro_rede.contagem_estavel++;
         }
     } else {
-        s_mains_filter.candidate_present = candidate;
-        s_mains_filter.stable_count = 1;
+        s_filtro_rede.candidato_presente = candidato;
+        s_filtro_rede.contagem_estavel = 1;
     }
 
-    if (s_mains_filter.stable_count >= MAINS_STABLE_TICKS) {
-        s_mains_filter.present = candidate;
+    if (s_filtro_rede.contagem_estavel >= REDE_POLLS_ESTAVEIS) {
+        s_filtro_rede.presente = candidato;
     }
+}
+
+static bool poll_rede_devido(void)
+{
+    if (s_poll_rede_forcado || !s_rede_ja_pollada) {
+        return true;
+    }
+
+    return (platform_millis() - s_ultimo_poll_rede_ms) >= BOARD_ADC_MAINS_POLL_MS;
+}
+
+static void preencher_campos_bateria(board_adc_readings_t *out, uint32_t io8_bateria)
+{
+    uint32_t filtrada = filtrar_battery_mv(io8_bateria);
+
+    out->vbat_j3_mv = io8_bateria;
+    out->battery_mv = filtrada;
+}
+
+static void poll_campos_rede(board_adc_readings_t *out)
+{
+    uint32_t io11_trilho = ler_rede_mv_bruto();
+
+    atualizar_filtro_rede(io11_trilho);
+    s_trilho_mv_em_cache = io11_trilho;
+    s_mains_present_em_cache = s_filtro_rede.presente;
+    s_ultimo_poll_rede_ms = platform_millis();
+    s_rede_ja_pollada = true;
+    s_poll_rede_forcado = false;
+
+    out->mains_mv = io11_trilho;
+    out->mains_present = s_mains_present_em_cache;
+    out->mains_sense_mv = io11_trilho;
+}
+
+static void aplicar_rede_em_cache(board_adc_readings_t *out)
+{
+    out->mains_mv = s_trilho_mv_em_cache;
+    out->mains_present = s_mains_present_em_cache;
+    out->mains_sense_mv = s_trilho_mv_em_cache;
 }
 
 void board_adc_init(void)
 {
-    s_mains_filter.present = false;
-    s_mains_filter.stable_count = 0;
-    s_mains_filter.candidate_present = false;
+    s_filtro_rede.presente = false;
+    s_filtro_rede.contagem_estavel = 0;
+    s_filtro_rede.candidato_presente = false;
+    s_ultimo_poll_rede_ms = 0;
+    s_poll_rede_forcado = false;
+    s_rede_ja_pollada = false;
+    s_trilho_mv_em_cache = 0;
+    s_mains_present_em_cache = false;
+    s_bateria_filtrada_pronta = false;
+    s_bateria_filtrada_mv = 0;
 
 #ifndef DP_LUMEN_PLATFORM_STUB
     platform_adc_init();
 #endif
 }
 
-uint32_t board_adc_read_vbat_mv(void)
+void board_adc_force_mains_poll(void)
 {
-    uint16_t counts = read_channel_avg(BOARD_GPIO_ADC_VBAT);
-    return counts_to_input_mv(counts);
+    s_poll_rede_forcado = true;
+}
+
+void board_adc_sample(board_adc_readings_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+
+    s_ultima_amostra_poll_rede = false;
+
+    uint32_t io8_bateria = ler_battery_mv_bruto();
+    preencher_campos_bateria(out, io8_bateria);
+
+    if (poll_rede_devido()) {
+        poll_campos_rede(out);
+        s_ultima_amostra_poll_rede = true;
+    } else {
+        aplicar_rede_em_cache(out);
+    }
+}
+
+bool board_adc_last_sample_updated_mains(void)
+{
+    return s_ultima_amostra_poll_rede;
+}
+
+uint32_t board_adc_read_battery_mv(void)
+{
+    return ler_battery_mv_bruto();
+}
+
+uint32_t board_adc_read_mains_mv(void)
+{
+    return ler_rede_mv_bruto();
 }
 
 bool board_adc_mains_present(void)
 {
-    uint16_t counts = read_channel_avg(BOARD_GPIO_ADC_MAINS);
-    uint32_t mains_mv = counts_to_input_mv(counts);
-    update_mains_filter(mains_mv);
-    return s_mains_filter.present;
+    board_adc_readings_t adc;
+    board_adc_force_mains_poll();
+    board_adc_sample(&adc);
+    return adc.mains_present;
 }
 
 #ifdef DP_LUMEN_PLATFORM_STUB
-void board_adc_stub_set_vbat_mv(uint32_t mv)
+void board_adc_stub_set_battery_mv(uint32_t mv)
 {
-    s_stub_vbat_mv = mv;
+    s_stub_battery_mv = mv;
 }
 
 void board_adc_stub_set_mains_mv(uint32_t mv)
 {
-    s_stub_mains_mv = mv;
+    s_stub_rede_mv = mv;
 }
 #endif

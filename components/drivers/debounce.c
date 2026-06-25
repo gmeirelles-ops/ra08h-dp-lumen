@@ -2,44 +2,63 @@
 
 #include <stddef.h>
 
-void debounce_init(debounce_t *db)
+void debounce_init(debounce_t *ar)
 {
-    if (db == NULL) {
+    if (ar == NULL) {
         return;
     }
 
-    db->stable_pressed = false;
-    db->last_raw_pressed = false;
-    db->stable_ticks = 0;
+    ar->pressionado_estavel = false;
+    ar->ultimo_bruto_pressionado = false;
+    ar->ticks_estaveis = 0;
+    ar->ticks_necessarios = DEBOUNCE_TICKS;
 }
 
-bool debounce_tick(debounce_t *db, bool raw_pressed)
+void debounce_set_ticks(debounce_t *ar, uint8_t ticks_necessarios)
 {
-    bool press_edge = false;
+    if (ar == NULL || ticks_necessarios == 0) {
+        return;
+    }
 
-    if (db == NULL) {
+    ar->ticks_necessarios = ticks_necessarios;
+}
+
+bool debounce_tick(debounce_t *ar, bool bruto_pressionado)
+{
+    bool borda_pressao = false;
+
+    if (ar == NULL) {
         return false;
     }
 
-    if (raw_pressed == db->stable_pressed) {
-        db->stable_ticks = DEBOUNCE_TICKS;
+    if (bruto_pressionado == ar->pressionado_estavel) {
+        ar->ticks_estaveis = ar->ticks_necessarios;
     } else {
-        if (raw_pressed == db->last_raw_pressed) {
-            if (db->stable_ticks < DEBOUNCE_TICKS) {
-                db->stable_ticks++;
+        if (bruto_pressionado == ar->ultimo_bruto_pressionado) {
+            if (ar->ticks_estaveis < ar->ticks_necessarios) {
+                ar->ticks_estaveis++;
             }
         } else {
-            db->stable_ticks = 1;
+            ar->ticks_estaveis = 1;
         }
 
-        if (db->stable_ticks >= DEBOUNCE_TICKS) {
-            if (raw_pressed && !db->stable_pressed) {
-                press_edge = true;
+        if (ar->ticks_estaveis >= ar->ticks_necessarios) {
+            if (bruto_pressionado && !ar->pressionado_estavel) {
+                borda_pressao = true;
             }
-            db->stable_pressed = raw_pressed;
+            ar->pressionado_estavel = bruto_pressionado;
         }
     }
 
-    db->last_raw_pressed = raw_pressed;
-    return press_edge;
+    ar->ultimo_bruto_pressionado = bruto_pressionado;
+    return borda_pressao;
+}
+
+bool debounce_is_pressed(const debounce_t *ar)
+{
+    if (ar == NULL) {
+        return false;
+    }
+
+    return ar->pressionado_estavel;
 }

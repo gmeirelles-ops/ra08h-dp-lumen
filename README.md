@@ -1,7 +1,7 @@
-# dp-lumen
+# ra08h-dp-lumen
 
-Firmware para a luminária de emergência **dp-lumen** (Diponto): bateria UP645 6V,
-carga LED1/LED2 @ 6V, MCU **RA-08H** (ASR6601).
+Firmware for the **dp-lumen** emergency luminaire (Diponto): UP645 6V battery,
+LED1/LED2 load @ 6V, **RA-08H** (ASR6601) MCU.
 
 Repositório criado a partir do [esp32-template](https://github.com/diponto/esp32-template.git), com GitHub Spec Kit e skills locais para Codex e Cursor.
 
@@ -15,8 +15,8 @@ Hardware de referência: `hw-dp-lumen/04. Projeto` (KiCad rev v0.0.1).
 | SDK | ASR6601 / Ai-Thinker RA-08H (migração pendente) |
 | Hardware | `hw-dp-lumen/04. Projeto` v0.0.1 |
 | Constituição | v2.0.0 (2026-06-24) |
-| Remoto | `git@github.com:gmeirelles-ops/dp-lumen.git` |
-| Firmware | P1+P2 implementados (stub RA-08H); testes de domínio no host |
+| Remoto | `git@github.com:gmeirelles-ops/ra08h-dp-lumen.git` |
+| Firmware | P1+P2+P3 implementados; código C em **português**; testes de domínio no host |
 
 > **Nota:** o build oficial usa **CMake + RA-08H SDK** (`RA08H_SDK_PATH`). Sem o SDK,
 > o projeto compila em modo **stub** com `gcc` para validação de lógica e testes unitários.
@@ -57,8 +57,8 @@ placa em modo BOOT/download (ver acima) e autorização explícita.
 
 Uplink-only, compatível com o gateway `ra08h-dp-comm` (915 MHz, BW500, SF7, CR4/5,
 22 dBm). Payload de 3 bytes `[product_id=4][flags AC/carga][bateria %]`, com checksum
-+ `crypt` idênticos ao gateway. Envio por mudança (modo/faixa/carga/rede) e heartbeat
-de 15 min; sem transmissão em hibernação. Contrato:
++ `crypt` idênticos ao gateway (`checksum_calcular` / `criptografar_bytes` no código).
+Envio por mudança (modo/faixa/carga/rede) e heartbeat de 15 min. Contrato:
 `specs/001-emergency-luminaire-firmware/contracts/telemetry-lora.md`.
 
 **Problemas comuns**
@@ -72,6 +72,27 @@ de 15 min; sem transmissão em hibernação. Contrato:
 
 
 Não executar flash/erase sem autorização explícita (AGENTS.md).
+
+## Nomenclatura do código
+
+Desde 2026-06-25, funções, tipos e strings UART do firmware estão em **português**
+(`sm_luminaria`, `placa_adc`, `diag_uart`, …). Mapeamento completo:
+[`specs/001-emergency-luminaire-firmware/nomenclatura-codigo.md`](specs/001-emergency-luminaire-firmware/nomenclatura-codigo.md).
+
+Estrutura principal:
+
+```text
+components/domain/       sm_luminaria, faixa_bateria, politica_botao, telemetria
+components/drivers/      placa_adc, placa_gpio, antirruido
+components/protocol/     codec_telemetria
+components/connectivity/ radio_lora
+components/diag/         diag_uart, diag_loop
+components/platform/ra08h/  plataforma_init, plataforma_tick, plataforma_uart
+tests/unit/              test_sm_luminaria, test_faixa_bateria, …
+```
+
+Monitor serial (115200): linhas `DP-LUMEN modo=rede …` conforme
+[`contracts/uart-diagnostics.md`](specs/001-emergency-luminaire-firmware/contracts/uart-diagnostics.md).
 
 A ideia deste template é simples: você conduz o projeto pelos comandos do Spec Kit; o agente no Codex ou no Cursor executa inspeção, Git, geração de arquivos, build e validações. Você não precisa operar manualmente os scripts `.specify/`, comandos Git ou `idf.py`, salvo quando quiser conferir algo por conta própria.
 

@@ -1,4 +1,14 @@
 # OS/editor noise
+.cache/
+.clangd
+compile_commands.json
+tests/unit/test_battery_band
+tests/unit/test_button_policy
+tests/unit/test_board_adc_mains_filter
+tests/unit/test_luminaire_sm
+tests/unit/test_telemetry_codec
+tests/unit/test_faixa_bateria
+tests/unit/test_sm_luminaria
 .DS_Store
 Thumbs.db
 Desktop.ini
@@ -43,3 +53,6 @@ credentials*.pem
 *.log
 *.tmp
 *.bak
+
+# Temporary reference clone (use vendor/ra08h-panic docs only)
+/ra08h-panic/

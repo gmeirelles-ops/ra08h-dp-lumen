@@ -4,15 +4,16 @@
 #include <stdbool.h>
 
 typedef enum {
-    BUTTON_SOURCE_POWER,
-    BUTTON_SOURCE_TEST,
-} button_source_t;
+    BTN_SOURCE_POWER,
+    BTN_SOURCE_TEST,
+} btn_source_t;
 
 typedef enum {
-    BUTTON_ACTION_IGNORE,
-    BUTTON_ACTION_ACCEPT,
-} button_action_t;
+    BTN_ACTION_IGNORE,
+    BTN_ACTION_ACCEPT,
+} btn_action_t;
 
-button_action_t button_policy_eval(button_source_t source, bool mains_present, bool deep_sleep);
+btn_action_t button_policy_eval(btn_source_t fonte, bool mains_present,
+                                    bool bateria_critica);
 
 #endif

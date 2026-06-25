@@ -7,9 +7,8 @@
 #include "battery_band.h"
 
 typedef enum {
-    OPERATING_MODE_MAINS_PRESENT,
+    OPERATING_MODE_AC_ACTIVE,
     OPERATING_MODE_BATTERY_EMERGENCY,
-    OPERATING_MODE_DEEP_SLEEP,
 } operating_mode_t;
 
 typedef enum {
@@ -23,41 +22,35 @@ typedef enum {
 } mains_state_t;
 
 typedef struct {
-    bool active;
-    load_state_t load_override;
-} test_session_t;
-
-typedef struct {
     operating_mode_t mode;
     mains_state_t mains;
     battery_band_t battery;
     load_state_t load;
-    test_session_t test_session;
     bool led_status;
     bool led_battery;
     bool led_load;
-    bool sleep_requested;
 } luminaire_state_t;
 
 typedef struct {
     bool mains_present;
-    uint32_t vbat_mv;
-    bool btn_power_press;
-    bool btn_test_press;
+    uint32_t battery_mv;
+    bool btn_power_pressed;
+    bool btn_test_held;
 } luminaire_inputs_t;
 
 typedef enum {
-    BTN_DIAG_NONE,
-    BTN_DIAG_POWER,
-    BTN_DIAG_TEST,
-    BTN_DIAG_IGNORED_POWER,
-    BTN_DIAG_IGNORED_TEST,
-} btn_diag_t;
+    DIAG_BTN_NONE,
+    DIAG_BTN_POWER,
+    DIAG_BTN_TEST,
+    DIAG_BTN_POWER_IGNORED,
+    DIAG_BTN_TEST_IGNORED,
+} diag_button_t;
 
-void luminaire_sm_init(luminaire_state_t *st, bool mains_present, uint32_t vbat_mv);
+void luminaire_sm_init(luminaire_state_t *state, bool mains_present, uint32_t battery_mv);
 
-void luminaire_sm_tick(luminaire_state_t *st, const luminaire_inputs_t *in, btn_diag_t *btn_out);
+void luminaire_sm_update(luminaire_state_t *state, const luminaire_inputs_t *inputs,
+                            diag_button_t *diag_btn);
 
-void luminaire_sm_apply_outputs(const luminaire_state_t *st);
+void luminaire_sm_apply_outputs(const luminaire_state_t *state);
 
 #endif

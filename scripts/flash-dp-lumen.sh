@@ -38,8 +38,23 @@ cd "$SDK_ROOT"
 source build/envsetup.sh
 cd "$PROJECT_DIR"
 
+if [[ -f "$SDK_ROOT/build/scripts/tremo_loader.py" ]]; then
+    python3 "$SCRIPT_DIR/patch-tremo-loader-exit.py" "$SDK_ROOT/build/scripts/tremo_loader.py"
+fi
+
 if [[ "${FLASH_ONLY:-}" != "1" ]]; then
     make clean 2>/dev/null || true
     make -j"$(nproc)"
 fi
-make SERIAL_PORT="$SERIAL_PORT" flash
+
+FLASH_LOG="$(mktemp)"
+trap 'rm -f "$FLASH_LOG"' EXIT
+if ! make SERIAL_PORT="$SERIAL_PORT" flash 2>&1 | tee "$FLASH_LOG"; then
+    echo "error: make flash failed" >&2
+    exit 1
+fi
+if ! grep -q "Download files successfully" "$FLASH_LOG"; then
+    echo "error: flash não concluiu" >&2
+    exit 1
+fi
+"$SCRIPT_DIR/post-flash-run.py" -p "$SERIAL_PORT"

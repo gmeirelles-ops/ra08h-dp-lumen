@@ -6,8 +6,9 @@
 #include "platform_tick.h"
 #include "platform_uart.h"
 
-#define UART_DIAG_MAX_LINES_PER_SEC 10
-#define UART_DIAG_WINDOW_MS 1000
+#define DIAG_UART_MAX_LINHAS_POR_SEG 10
+#define DIAG_UART_JANELA_MS 1000
+#define UART_DIAG_HEARTBEAT_MS 1000
 
 typedef struct {
     operating_mode_t mode;
@@ -17,30 +18,34 @@ typedef struct {
     bool led_status;
     bool led_battery;
     bool led_load;
+    uint32_t mains_sense_mv;
+    uint32_t battery_mv;
     uint32_t window_start_ms;
     uint8_t lines_in_window;
 } uart_diag_cache_t;
 
 static uart_diag_cache_t s_cache;
 static bool s_cache_valid;
+static uint32_t s_ultima_emissao_ms;
 
-static const char *mode_str(operating_mode_t mode)
+static void uart_diag_emit(const luminaire_state_t *state, diag_button_t btn,
+                             uint32_t mains_mv, uint32_t battery_mv);
+
+static const char *texto_modo(operating_mode_t modo)
 {
-    switch (mode) {
-    case OPERATING_MODE_MAINS_PRESENT:
+    switch (modo) {
+    case OPERATING_MODE_AC_ACTIVE:
         return "mains";
     case OPERATING_MODE_BATTERY_EMERGENCY:
         return "battery";
-    case OPERATING_MODE_DEEP_SLEEP:
-        return "sleep";
     default:
         return "unknown";
     }
 }
 
-static const char *band_str(battery_band_t band)
+static const char *texto_faixa_bateria(battery_band_t faixa)
 {
-    switch (band) {
+    switch (faixa) {
     case BATTERY_BAND_CHARGED:
         return "charged";
     case BATTERY_BAND_NORMAL:
@@ -49,56 +54,61 @@ static const char *band_str(battery_band_t band)
         return "low";
     case BATTERY_BAND_CRITICAL:
         return "critical";
+    case BATTERY_BAND_ABSENT:
+        return "absent";
     default:
         return "unknown";
     }
 }
 
-static const char *btn_str(btn_diag_t btn)
+static const char *texto_botao(diag_button_t btn)
 {
     switch (btn) {
-    case BTN_DIAG_POWER:
+    case DIAG_BTN_POWER:
         return "power";
-    case BTN_DIAG_TEST:
+    case DIAG_BTN_TEST:
         return "test";
-    case BTN_DIAG_IGNORED_POWER:
+    case DIAG_BTN_POWER_IGNORED:
         return "ignored:power";
-    case BTN_DIAG_IGNORED_TEST:
+    case DIAG_BTN_TEST_IGNORED:
         return "ignored:test";
     default:
         return "none";
     }
 }
 
-static bool state_changed(const luminaire_state_t *st, btn_diag_t btn)
+static bool state_changed(const luminaire_state_t *state, diag_button_t btn,
+                         uint32_t mains_mv, uint32_t battery_mv)
 {
     if (!s_cache_valid) {
         return true;
     }
 
-    if (btn != BTN_DIAG_NONE) {
+    if (btn != DIAG_BTN_NONE) {
         return true;
     }
 
-    return s_cache.mode != st->mode ||
-           s_cache.mains != st->mains ||
-           s_cache.battery != st->battery ||
-           s_cache.load != st->load ||
-           s_cache.led_status != st->led_status ||
-           s_cache.led_battery != st->led_battery ||
-           s_cache.led_load != st->led_load;
+    return s_cache.mode != state->mode ||
+           s_cache.mains != state->mains ||
+           s_cache.battery != state->battery ||
+           s_cache.load != state->load ||
+           s_cache.led_status != state->led_status ||
+           s_cache.led_battery != state->led_battery ||
+           s_cache.led_load != state->led_load ||
+           s_cache.mains_sense_mv != mains_mv ||
+           s_cache.battery_mv != battery_mv;
 }
 
-static bool rate_limit_ok(void)
+static bool limite_taxa_ok(void)
 {
-    uint32_t now = platform_millis();
+    uint32_t agora = platform_millis();
 
-    if (!s_cache_valid || (now - s_cache.window_start_ms) >= UART_DIAG_WINDOW_MS) {
-        s_cache.window_start_ms = now;
+    if (!s_cache_valid || (agora - s_cache.window_start_ms) >= DIAG_UART_JANELA_MS) {
+        s_cache.window_start_ms = agora;
         s_cache.lines_in_window = 0;
     }
 
-    if (s_cache.lines_in_window >= UART_DIAG_MAX_LINES_PER_SEC) {
+    if (s_cache.lines_in_window >= DIAG_UART_MAX_LINHAS_POR_SEG) {
         return false;
     }
 
@@ -110,47 +120,77 @@ void uart_diag_init(void)
 {
     memset(&s_cache, 0, sizeof(s_cache));
     s_cache_valid = false;
+    s_ultima_emissao_ms = 0;
 }
 
-void uart_diag_emit(const luminaire_state_t *st, btn_diag_t btn)
+static bool heartbeat_devido(void)
 {
-    char line[160];
-    char led_triplet[4];
+    if (!s_cache_valid || s_ultima_emissao_ms == 0) {
+        return false;
+    }
 
-    if (st == NULL) {
+    return (platform_millis() - s_ultima_emissao_ms) >= UART_DIAG_HEARTBEAT_MS;
+}
+
+void uart_diag_poll(const luminaire_state_t *state, diag_button_t btn,
+                    uint32_t mains_mv, uint32_t battery_mv)
+{
+    if (state == NULL) {
         return;
     }
 
-    if (!state_changed(st, btn)) {
+    if (heartbeat_devido()) {
+        s_cache_valid = false;
+    }
+
+    uart_diag_emit(state, btn, mains_mv, battery_mv);
+}
+
+static void uart_diag_emit(const luminaire_state_t *state, diag_button_t btn,
+                             uint32_t mains_mv, uint32_t battery_mv)
+{
+    char linha[160];
+    char triplo_led[4];
+
+    if (state == NULL) {
         return;
     }
 
-    if (!rate_limit_ok()) {
+    if (!state_changed(state, btn, mains_mv, battery_mv)) {
         return;
     }
 
-    led_triplet[0] = st->led_status ? '1' : '0';
-    led_triplet[1] = st->led_battery ? '1' : '0';
-    led_triplet[2] = st->led_load ? '1' : '0';
-    led_triplet[3] = '\0';
+    if (!limite_taxa_ok()) {
+        return;
+    }
 
-    snprintf(line, sizeof(line),
-             "DP-LUMEN mode=%s mains=%d batt=%s load=%s led=%s btn=%s\r\n",
-             mode_str(st->mode),
-             st->mains == MAINS_STATE_PRESENT ? 1 : 0,
-             band_str(st->battery),
-             st->load == LOAD_STATE_ON ? "on" : "off",
-             led_triplet,
-             btn_str(btn));
+    triplo_led[0] = state->led_status ? '1' : '0';
+    triplo_led[1] = state->led_battery ? '1' : '0';
+    triplo_led[2] = state->led_load ? '1' : '0';
+    triplo_led[3] = '\0';
 
-    platform_uart_write(line, strlen(line));
+    snprintf(linha, sizeof(linha),
+             "DP-LUMEN mode=%s mains=%d batt=%s load=%s led=%s btn=%s mains_mv=%u vbat_mv=%u\r\n",
+             texto_modo(state->mode),
+             state->mains == MAINS_STATE_PRESENT ? 1 : 0,
+             texto_faixa_bateria(state->battery),
+             state->load == LOAD_STATE_ON ? "on" : "off",
+             triplo_led,
+             texto_botao(btn),
+             (unsigned)mains_mv,
+             (unsigned)battery_mv);
 
-    s_cache.mode = st->mode;
-    s_cache.mains = st->mains;
-    s_cache.battery = st->battery;
-    s_cache.load = st->load;
-    s_cache.led_status = st->led_status;
-    s_cache.led_battery = st->led_battery;
-    s_cache.led_load = st->led_load;
+    platform_uart_write(linha, strlen(linha));
+    s_ultima_emissao_ms = platform_millis();
+
+    s_cache.mode = state->mode;
+    s_cache.mains = state->mains;
+    s_cache.battery = state->battery;
+    s_cache.load = state->load;
+    s_cache.led_status = state->led_status;
+    s_cache.led_battery = state->led_battery;
+    s_cache.led_load = state->led_load;
+    s_cache.mains_sense_mv = mains_mv;
+    s_cache.battery_mv = battery_mv;
     s_cache_valid = true;
 }

@@ -1,7 +1,6 @@
 add_library(dp_platform STATIC
     platform_init.c
     platform_tick.c
-    platform_sleep.c
     platform_uart.c
 )
 target_include_directories(dp_platform PUBLIC

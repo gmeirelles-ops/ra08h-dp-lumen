@@ -4,36 +4,36 @@
 
 #include "battery_band.h"
 
-void telemetry_snapshot_build(telemetry_snapshot_t *snap,
-                              const luminaire_state_t *st,
-                              uint32_t vbat_mv)
+void telemetry_snapshot_build(telemetry_snapshot_t *snapshot,
+                                   const luminaire_state_t *state,
+                                   uint32_t battery_mv)
 {
-    if (snap == NULL || st == NULL) {
+    if (snapshot == NULL || state == NULL) {
         return;
     }
 
-    snap->product_id = TELEMETRY_PRODUCT_ID;
-    snap->ac_present = (st->mains == MAINS_STATE_PRESENT);
-    snap->load_on = (st->load == LOAD_STATE_ON);
-    snap->battery_pct = battery_pct_from_mv(vbat_mv);
+    snapshot->product_id = TELEMETRY_PRODUCT_ID;
+    snapshot->mains_present = (state->mains == MAINS_STATE_PRESENT);
+    snapshot->load_on = (state->load == LOAD_STATE_ON);
+    snapshot->battery_pct = battery_pct_from_mv(battery_mv);
 }
 
-telemetry_trigger_t telemetry_trigger_from_state(const luminaire_state_t *st)
+telemetry_trigger_t telemetry_trigger_from_state(const luminaire_state_t *state)
 {
-    telemetry_trigger_t trig = {0};
+    telemetry_trigger_t trigger = {0};
 
-    if (st != NULL) {
-        trig.mode = st->mode;
-        trig.battery = st->battery;
-        trig.load = st->load;
-        trig.mains = st->mains;
+    if (state != NULL) {
+        trigger.mode = state->mode;
+        trigger.battery = state->battery;
+        trigger.load = state->load;
+        trigger.mains = state->mains;
     }
 
-    return trig;
+    return trigger;
 }
 
 bool telemetry_trigger_changed(const telemetry_trigger_t *a,
-                               const telemetry_trigger_t *b)
+                              const telemetry_trigger_t *b)
 {
     if (a == NULL || b == NULL) {
         return false;

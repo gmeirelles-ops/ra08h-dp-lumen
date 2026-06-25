@@ -6,11 +6,11 @@
 #include <unistd.h>
 #endif
 
-static uint32_t s_millis;
+static uint32_t s_milissegundos;
 
 void platform_tick_init(void)
 {
-    s_millis = 0;
+    s_milissegundos = 0;
 }
 
 void platform_tick_wait(void)
@@ -20,10 +20,10 @@ void platform_tick_wait(void)
 #else
     delay_ms(50);
 #endif
-    s_millis += 50;
+    s_milissegundos += 50;
 }
 
 uint32_t platform_millis(void)
 {
-    return s_millis;
+    return s_milissegundos;
 }

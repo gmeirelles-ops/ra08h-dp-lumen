@@ -2,26 +2,26 @@
     "actions": [
         {
             "text": "🔨 Build",
-            "command": "cd sdk/ra08h-dp-lumen && make",
-            "tooltip": "Compila o firmware dp-lumen (RA-08H / Tremo SDK)",
+            "command": "bash ${workspaceFolder}/scripts/ra08h-action.sh build",
+            "tooltip": "Build ra08h-dp-lumen firmware (RA-08H / Tremo SDK)",
             "color": "#ffa500"
         },
         {
             "text": "🧹 Clean",
-            "command": "cd sdk/ra08h-dp-lumen && make clean",
+            "command": "bash ${workspaceFolder}/scripts/ra08h-action.sh clean",
             "tooltip": "Limpa os artefatos de build",
             "color": "#ffffff"
         },
         {
             "text": "🚀 Flash",
-            "command": "cd sdk/ra08h-dp-lumen && make flash",
+            "command": "bash ${workspaceFolder}/scripts/ra08h-action.sh flash",
             "tooltip": "Grava no RA-08H (placa em modo BOOT/download)",
             "color": "#00ff00"
         },
         {
-            "text": "$(terminal) Monitor",
-            "command": "python3 -m serial.tools.miniterm /dev/ttyUSB0 115200",
-            "tooltip": "Abrir monitor serial de diagnóstico (J2, 115200 baud)",
+            "text": "📺 Monitor",
+            "command": "bash ${workspaceFolder}/scripts/ra08h-action.sh monitor",
+            "tooltip": "Monitor serial de diagnóstico (J2, 115200 baud). Ctrl+C para sair.",
             "color": "#00bfff"
         }
     ]

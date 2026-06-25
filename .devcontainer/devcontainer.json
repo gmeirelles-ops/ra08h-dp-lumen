@@ -1,5 +1,5 @@
 {
-    "name": "RA-08H dp-lumen Firmware",
+    "name": "ra08h-dp-lumen",
     "image": "ra08h-env",
     "updateRemoteUserUID": false,
     "runArgs": [
@@ -9,7 +9,11 @@
     ],
     "workspaceFolder": "/app",
     "workspaceMount": "source=${localWorkspaceFolder},target=/app,type=bind",
+    "mounts": [
+        "source=${localWorkspaceFolder}/../ra08h-panic,target=/app/vendor/ra08h-panic-src,type=bind,consistency=cached"
+    ],
     "remoteUser": "devuser",
+    "postCreateCommand": "python3 /app/scripts/gen-compile-commands.py",
     "customizations": {
         "vscode": {
             "extensions": [
@@ -19,6 +23,7 @@
                 "julynx.project-actions"
             ],
             "settings": {
+                "project-actions.configFileName": ".vscode/.project-actions.json",
                 "C_Cpp.default.compilerPath": "/usr/bin/arm-none-eabi-gcc",
                 "C_Cpp.default.includePath": [
                     "${workspaceFolder}/**",
@@ -30,8 +35,10 @@
                 "C_Cpp.errorSquiggles": "disabled",
                 "clangd.arguments": [
                     "--background-index",
-                    "--clang-tidy"
-                ]
+                    "--clang-tidy",
+                    "--query-driver=/usr/bin/arm-none-eabi-gcc,/usr/bin/arm-none-eabi-g++"
+                ],
+                "clangd.compilationDatabasePath": "${workspaceFolder}"
             }
         }
     }

@@ -159,6 +159,98 @@ def patch_flash_initial_baud(text: str) -> str:
     return text.replace(old, new, 1)
 
 
+def patch_run_app_reset(text: str) -> str:
+    if "def run_app_reset(self" in text:
+        return text
+    marker = "    def connect(self"
+    if marker not in text:
+        raise RuntimeError("connect() anchor not found for run_app_reset")
+    insert = '''    def run_app_reset(self, profile=None):
+        """Release BOOT and reset into application firmware (post-flash)."""
+        if profile is None:
+            profile = os.environ.get("TREMO_RESET_MODE", "dtr_rts")
+        if profile == "auto":
+            profile = "dtr_rts"
+
+        self.ser.setDTR(False)
+        self.ser.setRTS(False)
+        time.sleep(0.05)
+
+        if profile == "dtr_cap":
+            self.ser.setDTR(True)
+            time.sleep(0.05)
+            self.ser.setDTR(False)
+            time.sleep(0.35)
+        else:
+            self.ser.setRTS(True)
+            time.sleep(0.1)
+            self.ser.setRTS(False)
+            time.sleep(0.35)
+
+        self.ser.setDTR(False)
+        self.ser.setRTS(False)
+
+'''
+    return text.replace(marker, insert + marker, 1)
+
+
+def patch_tremo_flash_exit(text: str) -> str:
+    if "tremo.run_app_reset()" in text:
+        return text
+    old = "    tremo.reboot(0)\n"
+    new = (
+        "    tremo.reboot(0)\n"
+        "    tremo.run_app_reset()\n"
+        "    tremo.ser.close()\n"
+    )
+    if old not in text:
+        raise RuntimeError("tremo.reboot(0) not found in tremo_flash")
+    return text.replace(old, new, 1)
+
+
+def patch_hw_reset_run_mode(text: str) -> str:
+    if "run mode: BOOT low before RST" in text:
+        return text
+    old = """        if not mode:
+            self.ser.setRTS(True)
+            time.sleep(0.1)
+            self.ser.setRTS(False)
+            return"""
+    new = """        if not mode:
+            # run mode: BOOT low before RST
+            self.ser.setDTR(False)
+            time.sleep(0.05)
+            self.ser.setRTS(True)
+            time.sleep(0.1)
+            self.ser.setRTS(False)
+            time.sleep(0.2)
+            self.ser.setDTR(False)
+            self.ser.setRTS(False)
+            return"""
+    if old in text:
+        return text.replace(old, new, 1)
+    old_legacy = """        else:
+            self.ser.setRTS(True)
+            time.sleep(0.1)
+            self.ser.setRTS(False)
+
+    def connect(self"""
+    new_legacy = """        else:
+            self.ser.setDTR(False)
+            time.sleep(0.05)
+            self.ser.setRTS(True)
+            time.sleep(0.1)
+            self.ser.setRTS(False)
+            time.sleep(0.2)
+            self.ser.setDTR(False)
+            self.ser.setRTS(False)
+
+    def connect(self"""
+    if old_legacy in text:
+        return text.replace(old_legacy, new_legacy, 1)
+    return text
+
+
 def ensure_import_os(text: str) -> str:
     if re.search(r"^import os\b", text, re.MULTILINE):
         return text
@@ -172,8 +264,11 @@ def main() -> int:
     text = patch_wait_response(text)
     text = patch_drain_and_sync(text)
     text = patch_hw_reset(text)
+    text = patch_hw_reset_run_mode(text)
     text = patch_connect_retries(text)
     text = patch_flash_initial_baud(text)
+    text = patch_run_app_reset(text)
+    text = patch_tremo_flash_exit(text)
     path.write_text(text)
     print(f"patched: {path}")
     return 0

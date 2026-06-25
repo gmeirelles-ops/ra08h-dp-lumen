@@ -5,159 +5,259 @@
 #include "board_gpio.h"
 #include "button_policy.h"
 
-static battery_band_hysteresis_t s_battery_hyst;
+static battery_band_hysteresis_t s_histerese_bateria;
+/* 2 s em faixa crítica before de forçar OFF (evita queda transitória do ADC com carga). */
+#define CRITICA_ESTAVEL_TICKS_FORCAR_OFF 40u
+/* 1 s com mesma faixa before de mudar LEDs de bateria/carga. */
+#define INDICADOR_BATERIA_ESTAVEL_TICKS    20u
 
-static void update_indicators(luminaire_state_t *st)
+static uint8_t s_ticks_critica_estavel;
+static battery_band_t s_bateria_indicador;
+static battery_band_t s_bateria_indicador_candidata;
+static uint8_t s_ticks_bateria_indicador;
+static bool s_saida_lampada;
+static bool s_saida_led_rede;
+static bool s_saida_led_bateria;
+static bool s_saida_led_carga;
+
+static bool bateria_bloqueia_carga(battery_band_t faixa)
 {
-    st->led_status = (st->mains == MAINS_STATE_PRESENT);
-    st->led_battery = (st->battery == BATTERY_BAND_LOW ||
-                       st->battery == BATTERY_BAND_CRITICAL);
-    st->led_load = (st->mains == MAINS_STATE_PRESENT &&
-                    st->battery == BATTERY_BAND_CHARGED);
+    return faixa == BATTERY_BAND_CRITICAL || faixa == BATTERY_BAND_ABSENT;
+}
 
-    if (st->mode == OPERATING_MODE_DEEP_SLEEP) {
-        st->led_status = false;
-        st->led_battery = false;
-        st->led_load = false;
+static void sincronizar_bateria_indicador(battery_band_t banda, bool congelar)
+{
+    if (congelar) {
+        return;
     }
-}
 
-static void enter_battery_emergency(luminaire_state_t *st)
-{
-    st->mode = OPERATING_MODE_BATTERY_EMERGENCY;
-    st->load = LOAD_STATE_ON;
-    st->sleep_requested = false;
-    update_indicators(st);
-}
-
-static void enter_mains_present(luminaire_state_t *st)
-{
-    st->mode = OPERATING_MODE_MAINS_PRESENT;
-    st->sleep_requested = false;
-
-    if (st->test_session.active && st->test_session.load_override == LOAD_STATE_ON) {
-        st->load = LOAD_STATE_ON;
+    if (banda == s_bateria_indicador_candidata) {
+        if (s_ticks_bateria_indicador < INDICADOR_BATERIA_ESTAVEL_TICKS) {
+            s_ticks_bateria_indicador++;
+        }
     } else {
-        st->load = LOAD_STATE_OFF;
-        st->test_session.active = false;
+        s_bateria_indicador_candidata = banda;
+        s_ticks_bateria_indicador = 0;
     }
 
-    update_indicators(st);
+    if (s_ticks_bateria_indicador >= INDICADOR_BATERIA_ESTAVEL_TICKS) {
+        s_bateria_indicador = banda;
+    }
 }
 
-static void enter_deep_sleep(luminaire_state_t *st)
+static void atualizar_indicadores(luminaire_state_t *state, bool congelar_bateria)
 {
-    st->mode = OPERATING_MODE_DEEP_SLEEP;
-    st->load = LOAD_STATE_OFF;
-    st->sleep_requested = true;
-    update_indicators(st);
+    state->led_status = (state->mode == OPERATING_MODE_AC_ACTIVE);
+    sincronizar_bateria_indicador(state->battery, congelar_bateria);
+    state->led_battery = (s_bateria_indicador == BATTERY_BAND_LOW ||
+                           s_bateria_indicador == BATTERY_BAND_CRITICAL);
+    state->led_load = (s_bateria_indicador == BATTERY_BAND_CHARGED);
 }
 
-void luminaire_sm_init(luminaire_state_t *st, bool mains_present, uint32_t vbat_mv)
+static void entrar_emergencia_bateria(luminaire_state_t *state, bool teste_mantido_na_entrada)
 {
-    battery_band_hysteresis_init(&s_battery_hyst);
+    state->mode = OPERATING_MODE_BATTERY_EMERGENCY;
 
-    st->mains = mains_present ? MAINS_STATE_PRESENT : MAINS_STATE_ABSENT;
-    st->battery = battery_band_from_mv(vbat_mv, &s_battery_hyst);
-    st->test_session.active = false;
-    st->test_session.load_override = LOAD_STATE_OFF;
-    st->sleep_requested = false;
+    if (teste_mantido_na_entrada || bateria_bloqueia_carga(state->battery)) {
+        state->load = LOAD_STATE_OFF;
+    } else {
+        state->load = LOAD_STATE_ON;
+    }
+
+    atualizar_indicadores(state, false);
+}
+
+static void entrar_rede_ativa(luminaire_state_t *state)
+{
+    state->mode = OPERATING_MODE_AC_ACTIVE;
+    state->load = LOAD_STATE_OFF;
+    atualizar_indicadores(state, false);
+}
+
+static void aplicar_teste_momentaneo(luminaire_state_t *state,
+                                     const luminaire_inputs_t *inputs,
+                                     diag_button_t *diag_btn)
+{
+    bool critica = (state->battery == BATTERY_BAND_CRITICAL);
+    btn_action_t acao = button_policy_eval(BTN_SOURCE_TEST,
+                                               inputs->mains_present,
+                                               critica);
+    if (inputs->btn_test_held && acao == BTN_ACTION_ACCEPT) {
+        state->load = LOAD_STATE_ON;
+        if (diag_btn != NULL) {
+            *diag_btn = DIAG_BTN_TEST;
+        }
+    } else {
+        state->load = LOAD_STATE_OFF;
+    }
+}
+
+static void aplicar_protecao_critica_bateria(luminaire_state_t *state)
+{
+    if (state->battery == BATTERY_BAND_ABSENT) {
+        state->load = LOAD_STATE_OFF;
+        s_ticks_critica_estavel = 0;
+        return;
+    }
+
+    if (state->battery != BATTERY_BAND_CRITICAL) {
+        s_ticks_critica_estavel = 0;
+        return;
+    }
+
+    if (state->load != LOAD_STATE_ON) {
+        s_ticks_critica_estavel = 0;
+        return;
+    }
+
+    if (s_ticks_critica_estavel < CRITICA_ESTAVEL_TICKS_FORCAR_OFF) {
+        s_ticks_critica_estavel++;
+    }
+
+    if (s_ticks_critica_estavel >= CRITICA_ESTAVEL_TICKS_FORCAR_OFF) {
+        state->load = LOAD_STATE_OFF;
+    }
+}
+
+static void aplicar_toggle_power_bateria(luminaire_state_t *state,
+                                         const luminaire_inputs_t *inputs,
+                                         diag_button_t *diag_btn)
+{
+    if (!inputs->btn_power_pressed) {
+        return;
+    }
+
+    if (state->load == LOAD_STATE_ON) {
+        state->load = LOAD_STATE_OFF;
+        s_ticks_critica_estavel = 0;
+        if (diag_btn != NULL) {
+            *diag_btn = DIAG_BTN_POWER;
+        }
+        return;
+    }
+
+    if (bateria_bloqueia_carga(state->battery)) {
+        if (diag_btn != NULL) {
+            *diag_btn = DIAG_BTN_POWER_IGNORED;
+        }
+        return;
+    }
+
+    state->load = LOAD_STATE_ON;
+    s_ticks_critica_estavel = 0;
+    if (diag_btn != NULL) {
+        *diag_btn = DIAG_BTN_POWER;
+    }
+}
+
+void luminaire_sm_init(luminaire_state_t *state, bool mains_present, uint32_t battery_mv)
+{
+    battery_band_hysteresis_init(&s_histerese_bateria);
+    s_ticks_critica_estavel = 0;
+    s_bateria_indicador = BATTERY_BAND_NORMAL;
+    s_bateria_indicador_candidata = BATTERY_BAND_NORMAL;
+    s_ticks_bateria_indicador = INDICADOR_BATERIA_ESTAVEL_TICKS;
+    s_saida_lampada = false;
+    s_saida_led_rede = false;
+    s_saida_led_bateria = false;
+    s_saida_led_carga = false;
+
+    state->mains = mains_present ? MAINS_STATE_PRESENT : MAINS_STATE_ABSENT;
+    state->battery = battery_band_from_mv(battery_mv, &s_histerese_bateria);
 
     if (mains_present) {
-        st->mode = OPERATING_MODE_MAINS_PRESENT;
-        st->load = LOAD_STATE_OFF;
-    } else if (st->battery == BATTERY_BAND_CRITICAL) {
-        st->mode = OPERATING_MODE_DEEP_SLEEP;
-        st->load = LOAD_STATE_OFF;
-        st->sleep_requested = true;
+        entrar_rede_ativa(state);
     } else {
-        st->mode = OPERATING_MODE_BATTERY_EMERGENCY;
-        st->load = LOAD_STATE_ON;
+        entrar_emergencia_bateria(state, false);
     }
 
-    update_indicators(st);
+    s_bateria_indicador = state->battery;
+    s_bateria_indicador_candidata = state->battery;
+    s_ticks_bateria_indicador = INDICADOR_BATERIA_ESTAVEL_TICKS;
+    atualizar_indicadores(state, false);
 }
 
-void luminaire_sm_tick(luminaire_state_t *st, const luminaire_inputs_t *in, btn_diag_t *btn_out)
+void luminaire_sm_update(luminaire_state_t *state, const luminaire_inputs_t *inputs,
+                            diag_button_t *diag_btn)
 {
-    if (st == NULL || in == NULL) {
+    if (state == NULL || inputs == NULL) {
         return;
     }
 
-    if (btn_out != NULL) {
-        *btn_out = BTN_DIAG_NONE;
+    if (diag_btn != NULL) {
+        *diag_btn = DIAG_BTN_NONE;
     }
 
-    st->mains = in->mains_present ? MAINS_STATE_PRESENT : MAINS_STATE_ABSENT;
-    st->battery = battery_band_from_mv(in->vbat_mv, &s_battery_hyst);
+    state->mains = inputs->mains_present ? MAINS_STATE_PRESENT : MAINS_STATE_ABSENT;
+    state->battery = battery_band_from_mv(inputs->battery_mv, &s_histerese_bateria);
 
-    if (st->mode == OPERATING_MODE_DEEP_SLEEP) {
-        bool wake_mains = in->mains_present;
-        bool wake_vbat = in->vbat_mv > BATTERY_MV_WAKE;
+    if (state->mode == OPERATING_MODE_AC_ACTIVE && !inputs->mains_present) {
+        entrar_emergencia_bateria(state, inputs->btn_test_held);
+    } else if (state->mode == OPERATING_MODE_BATTERY_EMERGENCY && inputs->mains_present) {
+        entrar_rede_ativa(state);
+    }
 
-        if (wake_mains) {
-            enter_mains_present(st);
-        } else if (wake_vbat) {
-            enter_battery_emergency(st);
-        } else {
-            st->load = LOAD_STATE_OFF;
-            st->sleep_requested = true;
-            update_indicators(st);
-            return;
+    if (state->mode == OPERATING_MODE_BATTERY_EMERGENCY) {
+        if (inputs->btn_test_held && diag_btn != NULL) {
+            *diag_btn = DIAG_BTN_TEST_IGNORED;
+        }
+
+        aplicar_toggle_power_bateria(state, inputs, diag_btn);
+        aplicar_protecao_critica_bateria(state);
+        if (inputs->btn_power_pressed &&
+            bateria_bloqueia_carga(state->battery) &&
+            state->load == LOAD_STATE_OFF &&
+            diag_btn != NULL &&
+            *diag_btn == DIAG_BTN_NONE) {
+            *diag_btn = DIAG_BTN_POWER_IGNORED;
+        }
+    } else {
+        if (inputs->btn_power_pressed && diag_btn != NULL) {
+            *diag_btn = DIAG_BTN_POWER_IGNORED;
+        }
+
+        aplicar_teste_momentaneo(state, inputs, diag_btn);
+
+        if (state->battery == BATTERY_BAND_CRITICAL && !inputs->btn_test_held) {
+            state->load = LOAD_STATE_OFF;
         }
     }
 
-    if (st->mode == OPERATING_MODE_MAINS_PRESENT && !in->mains_present) {
-        enter_battery_emergency(st);
-    } else if (st->mode == OPERATING_MODE_BATTERY_EMERGENCY && in->mains_present) {
-        enter_mains_present(st);
-    }
-
-    if (st->mode == OPERATING_MODE_BATTERY_EMERGENCY &&
-        st->battery == BATTERY_BAND_CRITICAL) {
-        enter_deep_sleep(st);
-        return;
-    }
-
-    bool deep_sleep = (st->mode == OPERATING_MODE_DEEP_SLEEP);
-
-    if (in->btn_test_press) {
-        button_action_t action = button_policy_eval(BUTTON_SOURCE_TEST, in->mains_present, deep_sleep);
-        if (action == BUTTON_ACTION_ACCEPT) {
-            st->load = (st->load == LOAD_STATE_ON) ? LOAD_STATE_OFF : LOAD_STATE_ON;
-            st->test_session.active = true;
-            st->test_session.load_override = st->load;
-            if (btn_out != NULL) {
-                *btn_out = BTN_DIAG_TEST;
-            }
-        } else if (btn_out != NULL) {
-            *btn_out = BTN_DIAG_IGNORED_TEST;
-        }
-    }
-
-    if (in->btn_power_press) {
-        button_action_t action = button_policy_eval(BUTTON_SOURCE_POWER, in->mains_present, deep_sleep);
-        if (action == BUTTON_ACTION_ACCEPT) {
-            st->load = (st->load == LOAD_STATE_ON) ? LOAD_STATE_OFF : LOAD_STATE_ON;
-            if (btn_out != NULL) {
-                *btn_out = BTN_DIAG_POWER;
-            }
-        } else if (btn_out != NULL) {
-            *btn_out = BTN_DIAG_IGNORED_POWER;
-        }
-    }
-
-    update_indicators(st);
+    bool congelar_indicadores = (state->mode == OPERATING_MODE_AC_ACTIVE) &&
+                                inputs->btn_test_held;
+    atualizar_indicadores(state, congelar_indicadores);
 }
 
-void luminaire_sm_apply_outputs(const luminaire_state_t *st)
+void luminaire_sm_apply_outputs(const luminaire_state_t *state)
 {
-    if (st == NULL) {
+    bool lampada;
+    bool led_rede;
+    bool led_bateria;
+    bool led_carga;
+
+    if (state == NULL) {
         return;
     }
 
-    board_gpio_set_lamp(st->load == LOAD_STATE_ON);
-    board_gpio_set_led_status(st->led_status);
-    board_gpio_set_led_battery(st->led_battery);
-    board_gpio_set_led_load(st->led_load);
+    lampada = (state->load == LOAD_STATE_ON);
+    led_rede = state->led_status;
+    led_bateria = state->led_battery;
+    led_carga = state->led_load;
+
+    if (lampada != s_saida_lampada) {
+        board_gpio_set_lamp(lampada);
+        s_saida_lampada = lampada;
+    }
+    if (led_rede != s_saida_led_rede) {
+        board_gpio_set_led_status(led_rede);
+        s_saida_led_rede = led_rede;
+    }
+    if (led_bateria != s_saida_led_bateria) {
+        board_gpio_set_led_battery(led_bateria);
+        s_saida_led_bateria = led_bateria;
+    }
+    if (led_carga != s_saida_led_carga) {
+        board_gpio_set_led_load(led_carga);
+        s_saida_led_carga = led_carga;
+    }
 }
