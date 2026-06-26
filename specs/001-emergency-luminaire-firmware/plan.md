@@ -190,6 +190,33 @@ only (radio excluded via `DP_LUMEN_PLATFORM_STUB`).
 | 12 — Emergency restore | Restore `BatteryEmergency`; auto-on; power toggle; UART `mode=battery`; constitution v2.4.0 | **Done** |
 | 13 — Mains-loss fix | ADC filter rail=0 → absent; status LED off; LoRa guard on transition; QS-20 | **Done** |
 
+## Phase 14 — Improvement Backlog (2026-06-25, planning review)
+
+Analysis of code vs spec/constitution after bench sessions (UART freeze, LED validation,
+LoRa brownout). Prioritized for `/speckit-tasks` — **scheduled as Phase 14 in tasks.md**.
+
+| ID | Priority | Area | Improvement | Status |
+|---|---|---|---|---|
+| I-01 | P0 | Reliability | **UART non-blocking TX** — cap FIFO wait, drop on full (`platform_uart.c`) | **Done** T106 |
+| I-02 | P0 | Reliability | **Rate-limit product UART** — emit on band/mode/LED change only, not every mV | **Done** T107 |
+| I-03 | P0 | Bench | **Complete QS-03–QS-20 hardware matrix** in `implementation-notes.md` | **Template** T108; fill T116–T120 |
+| I-04 | P1 | Contract | **Align UART output** with `contracts/uart-diagnostics.md` (EN) | **Done** T109 |
+| I-05 | P1 | LoRa | **PSU validation → restore 22 dBm** per `telemetry-lora.md`; document bench PSU requirement | **Doc** T114; bench T120 |
+| I-06 | P1 | LoRa | **Mark T044–T054 done** in `tasks.md`; close Phase 7 checklist drift | **Done** T113 |
+| I-07 | P1 | Diagnostics | **Consolidate diag layers** — gate `diag_trace` behind `#ifdef DP_LUMEN_TRACE` or boot flag | **Done** T110 |
+| I-08 | P1 | ADC | **Calibrate mains thresholds** (10.0/9.0 V vs plan 11.0/9.9 V) per QS-16 multimeter | Pending T119 |
+| I-09 | P1 | ADC | **Remove dead `BOARD_ADC_BATTERY_WAKE_MV`** or document why kept | **Done** T111 |
+| I-10 | P2 | Architecture | **Decide nomenclature policy** — keep EN (current) or execute `nomenclatura-codigo.md` PT rename | **EN canonical** T115 |
+| I-11 | P2 | US4 | **Panic port** (`panic_sm`, `panic_policy`, bit2, TX arbiter) per Phase 8 tasks T056–T065 | Deferred T124 |
+| I-12 | P2 | Watchdog | **MCU watchdog** (IWDG) + reset-reason log at boot | Deferred T121 |
+| I-13 | P2 | Tests | **CI host tests** — `ctest` in devcontainer; fix `platform_tick` `usleep` warning | Partial T112; CI T122 |
+| I-14 | P2 | Repo hygiene | **Retire ESP-IDF scaffold** (`sdkconfig.defaults`, README esp32 sections) | Deferred T123 |
+| I-15 | P3 | Telemetry | **LoRa TX priority queue** (panic > change > heartbeat) before US4 | With T124 |
+| I-16 | P3 | Power | **Separate filtered vs raw VBAT** in telemetry budget (document in spec) | **Done** T114 / `main.c` |
+| I-17 | P3 | Tooling | **Vendor panic offline** — commit `vendor/ra08h-panic/PORT_MAP.md` or submodule | Deferred T124 |
+
+**Next slice**: T116–T120 (bench on real hardware).
+
 ## Phase 9 — Supervisory loop / anti-freeze (planned 2026-06-25)
 
 **Trigger**: Bench report — LED stuck, UART frozen after first line, buttons dead,

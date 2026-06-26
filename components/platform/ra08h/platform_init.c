@@ -10,6 +10,7 @@
 #include "tremo_rcc.h"
 
 #include "platform_uart.h"
+#include "platform_watchdog.h"
 
 #define DP_GPIO_PORT GPIOA
 
@@ -40,6 +41,7 @@ void platform_init(void)
     rcc_enable_peripheral_clk(RCC_PERIPHERAL_SAC, true);
 
     platform_uart_init();
+    platform_reset_reason_log();
     platform_boot_log("platform_uart");
 
     platform_gpio_init();

@@ -131,3 +131,58 @@ Physical: status + load indicator LEDs ON; lamps OFF. If `led=101` but LEDs off 
    `gpio_init` on IO4/5/7/9/14/15; missing iomux caused UART OK but LEDs/buttons dead on bench.
 8. **FR-036 mains poll 1 s**: IO11 `trilho_mv` every 1 s for `rede_presente`; IO8 `bateria_j3_mv`
    every 50 ms; UART labels independent of mode logic.
+
+## Phase 14 — Reliability & doc sync (2026-06-25)
+
+### Code changes (T106–T112)
+
+| Task | Change | Build |
+|---|---|---|
+| T106 | Non-blocking UART (`platform_uart.c`) — FIFO wait cap, drop on full | PASS |
+| T107 | `uart_diag.c` — emit on band/mode/LED/load/btn only | PASS |
+| T110 | `diag_trace.c` — stubs unless `-DDP_LUMEN_TRACE` | PASS |
+| T111 | Removed unused `BOARD_ADC_BATTERY_WAKE_MV` | PASS |
+| T112 | `platform_tick.c` — `_POSIX_C_SOURCE` for host `usleep` | PASS |
+
+LoRa TX budget uses **filtered** `adc.battery_mv` (not raw `vbat_j3_mv`).
+
+### Hardware validation matrix (T108, T105, T114)
+
+Fill `Result` and `Date` after each bench run. Domain/stub column from host tests.
+
+| QS | Scenario | Stub/Domain | Hardware | Result | Date |
+|---|---|---|---|---|---|
+| QS-01 | Mains idle, lamps off, status LED on | `test_luminaire_sm` | Flash + UART | pending | |
+| QS-02 | `btn.test` momentary lamp test | `test_luminaire_sm` | Hold test btn | pending | |
+| QS-03 | Grid loss → auto-on ≤1 s | `test_luminaire_sm` | Remove AC | pending | |
+| QS-04 | `btn.power` toggle battery / ignored mains | `test_button_policy` | Battery mode | pending | |
+| QS-05 | Low battery LED both modes | `test_luminaire_sm` | VBAT ≤5.8 V | pending | |
+| QS-06 | Charged LED (`led=101`) | `test_luminaire_sm` | VBAT ≥6.7 V | pending | |
+| QS-07 | Critical band forces load OFF | `test_luminaire_sm` | VBAT ≤5.4 V | pending | |
+| QS-08 | UART format per contract | `uart_diag.c` | Serial capture | pending | |
+| QS-09 | LoRa gateway reception | `test_telemetry_codec` | Gateway + RF | pending | |
+| QS-15 | GPIO polarity LEDs/lamp | — | Visual | pending | |
+| QS-16 | ADC vs multimeter | — | Compare mV | pending | |
+| QS-19 | 30 s no UART freeze | `loop_diag` stall | Monitor 70 s+ | pending | |
+| QS-20 | Mains loss → `mode=battery`, status LED off | `test_board_adc_mains_filter` | Remove AC | pending | |
+
+**QS-19 pass criteria**: `DP-LUMEN DBG reason=heartbeat` every ~1 s for ≥60 s; no silent
+gap >2 s; optional `reason=stall` must not appear.
+
+**QS-20 pass criteria**: within 2 s of AC removal: `mode=battery`, `mains=0`, `led` digit 0 = 0,
+lamps ON (unless test held at transition).
+
+### Bench capture 2026-06-25 (monitor terminal, pre–Phase-14 re-flash)
+
+| QS | Evidence | Result | Notes |
+|---|---|---|---|
+| QS-19 | ticks 25415–26055 (~32 s window), heartbeat every 20 ticks, `stage=end`, no `reason=stall` | **pass** (partial) | Total runtime tick>26k (~22 min); re-flash without `-DDP_LUMEN_TRACE` recommended |
+| QS-08 | `mode=mains mains=1 batt=normal load=off led=100 btn=none mains_mv=… vbat_mv=…` | **pass** | Matches `contracts/uart-diagnostics.md` EN format |
+| QS-15 | `led=100` stable in mains/normal | pending visual | Log coherent; GPIO not visually confirmed |
+| QS-16 | `mains_mv≈11143`, `vbat_mv≈5870` | pending meter | Multimeter compare not recorded |
+| QS-09 | `lora_busy=0`, `telem_sup` counting down | pending gateway | No gateway capture in session |
+| QS-20 | — | pending | AC removal not exercised in this capture |
+
+**Watchdog (T121):** after re-flash expect `DP-LUMEN BOOT reset_reason=power_on` (or `iwdg` after WDT test).
+
+

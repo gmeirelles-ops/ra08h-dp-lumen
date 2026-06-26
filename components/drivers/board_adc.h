@@ -13,7 +13,6 @@
 #define BOARD_ADC_MAINS_POLL_MS      1000
 #define BOARD_ADC_MAINS_STABLE_MS   1000
 #define BOARD_ADC_TICK_MS           50
-#define BOARD_ADC_BATTERY_WAKE_MV 5600
 #define BOARD_ADC_MIN_VALID_MV     500
 
 typedef struct {

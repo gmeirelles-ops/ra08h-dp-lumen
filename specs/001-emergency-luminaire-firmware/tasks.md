@@ -179,17 +179,17 @@ critical band (VBAT ≤ 5.4 V) forces load OFF — **no deep sleep** (Phase 9).
 
 ### Implementation
 
-- [ ] T044 [P] [US3] Add pure `battery_pct_from_mv()` to `components/domain/battery_band.c`/`.h` (linear 5.4 V=0 %, 6.7 V=100 %, clamp 0..100)
-- [ ] T045 [US3] Add `components/domain/telemetry.c`/`.h` — `telemetry_snapshot_t {product_id, ac_present, load_on, battery_pct}`, build from `luminaire_state_t`, plus `telemetry_changed()` (mode/band/load/mains) helper (pure, no radio headers)
-- [ ] T046 [US3] Add `components/protocol/telemetry_codec.c`/`.h` — `telemetry_encode()`, `checksum_calc()` (two's complement), `crypt()` (bitwise NOT) producing the 4-byte frame; copy semantics verbatim from the gateway
-- [ ] T047 [P] [US3] Add `components/protocol/CMakeLists.txt` and register `protocol` in `components/CMakeLists.txt` (host-buildable, no radio)
-- [ ] T048 [US3] Add `components/connectivity/lora_radio.c`/`.h` + `lora_config.h` (mirror reference RF-switch pins `GPIOD_11`/`GPIOA_10`): `lora_radio_init()` (Radio.Init, SetTxConfig, SetChannel 915e6), `lora_radio_send()`, `lora_radio_process()` (`Radio.IrqProcess()`); guard the whole TU with `#ifndef DP_LUMEN_PLATFORM_STUB`; **do not** `NVIC_SystemReset` on TxDone/timeout
-- [ ] T049 [US3] Enable LoRa + GPIOA/GPIOD peripheral clocks needed by the SX126x board driver in `components/platform/ra08h/platform_init.c` (per reference `main.c`)
-- [ ] T050 [US3] Integrate in `main/main.c` 50 ms loop: build snapshot → on change or 15 min heartbeat call `lora_radio_send()`; call `lora_radio_process()` each tick
-- [ ] T051 [US3] Extend `sdk/ra08h-dp-lumen/Makefile`: add `components/connectivity` + `components/protocol` sources/includes; add LoRa SDK sources (`lora/system`, `lora/system/crypto`, `lora/radio/sx126x`, `lora/driver`) + include paths; add `-DUSE_MODEM_LORA -DREGION_CN470`; link `libcrypto.a`
-- [ ] T052 [P] [US3] Add `tests/unit/test_telemetry_codec.c` — assert encode + checksum + crypt produce the exact 4-byte frame the gateway decodes; add battery_pct boundary cases; register in `tests/unit/CMakeLists.txt`
-- [ ] T053 [US3] Run device build (`make`) and host build/tests (`ctest`); record pass/fail in implementation notes
-- [ ] T054 [US3] Document pending hardware validation for QS-09 (gateway reception, on-change/heartbeat timing, RF-switch correctness) in the feature implementation summary
+- [x] T044 [P] [US3] Add pure `battery_pct_from_mv()` to `components/domain/battery_band.c`/`.h` (linear 5.4 V=0 %, 6.7 V=100 %, clamp 0..100)
+- [x] T045 [US3] Add `components/domain/telemetry.c`/`.h` — `telemetry_snapshot_t {product_id, ac_present, load_on, battery_pct}`, build from `luminaire_state_t`, plus `telemetry_changed()` (mode/band/load/mains) helper (pure, no radio headers)
+- [x] T046 [US3] Add `components/protocol/telemetry_codec.c`/`.h` — `telemetry_encode()`, `checksum_calc()` (two's complement), `crypt()` (bitwise NOT) producing the 4-byte frame; copy semantics verbatim from the gateway
+- [x] T047 [P] [US3] Add `components/protocol/CMakeLists.txt` and register `protocol` in `components/CMakeLists.txt` (host-buildable, no radio)
+- [x] T048 [US3] Add `components/connectivity/lora_radio.c`/`.h` + `lora_config.h` (mirror reference RF-switch pins `GPIOD_11`/`GPIOA_10`): `lora_radio_init()` (Radio.Init, SetTxConfig, SetChannel 915e6), `lora_radio_send()`, `lora_radio_process()` (`Radio.IrqProcess()`); guard the whole TU with `#ifndef DP_LUMEN_PLATFORM_STUB`; **do not** `NVIC_SystemReset` on TxDone/timeout
+- [x] T049 [US3] Enable LoRa + GPIOA/GPIOD peripheral clocks needed by the SX126x board driver in `components/platform/ra08h/platform_init.c` (per reference `main.c`)
+- [x] T050 [US3] Integrate in `main/main.c` 50 ms loop: build snapshot → on change or 15 min heartbeat call `lora_radio_send()`; call `lora_radio_process()` each tick
+- [x] T051 [US3] Extend `sdk/ra08h-dp-lumen/Makefile`: add `components/connectivity` + `components/protocol` sources/includes; add LoRa SDK sources (`lora/system`, `lora/system/crypto`, `lora/radio/sx126x`, `lora/driver`) + include paths; add `-DUSE_MODEM_LORA -DREGION_CN470`; link `libcrypto.a`
+- [x] T052 [P] [US3] Add `tests/unit/test_telemetry_codec.c` — assert encode + checksum + crypt produce the exact 4-byte frame the gateway decodes; add battery_pct boundary cases; register in `tests/unit/CMakeLists.txt`
+- [x] T053 [US3] Run device build (`make`) and host build/tests (`ctest`); record pass/fail in implementation notes
+- [x] T054 [US3] Document pending hardware validation for QS-09 (gateway reception, on-change/heartbeat timing, RF-switch correctness) in the feature implementation summary
 
 ---
 
@@ -308,6 +308,48 @@ transitioning to battery. Root cause: `board_adc` ignores rail &lt; 500 mV (rese
 
 ---
 
+## Phase 14: Reliability, contract sync & bench closure (2026-06-25)
+
+**Purpose**: Anti-freeze hardening, align UART contract with firmware, reduce diag spam,
+close Phase 7 task drift, prepare hardware validation matrix.
+
+**Independent Test**: quickstart.md QS-19 (no freeze ≥60 s); QS-08 (UART format);
+host unit tests pass.
+
+### P0 — Reliability (done in firmware)
+
+- [x] T106 [P] Non-blocking UART TX with FIFO timeout and byte cap in `components/platform/ra08h/platform_uart.c`
+- [x] T107 [P] Rate-limit product UART — emit on band/mode/LED/load/btn only in `components/diag/uart_diag.c`
+- [x] T108 Add QS-01–QS-20 hardware validation matrix template in `specs/001-emergency-luminaire-firmware/implementation-notes.md`
+
+### P1 — Contract & diagnostics (done)
+
+- [x] T109 Update `specs/001-emergency-luminaire-firmware/contracts/uart-diagnostics.md` to English field names matching `uart_diag.c`
+- [x] T110 [P] Gate `components/diag/diag_trace.c` behind `-DDP_LUMEN_TRACE`; document in `sdk/ra08h-dp-lumen/Makefile`
+- [x] T111 [P] Remove dead `BOARD_ADC_BATTERY_WAKE_MV` from `components/drivers/board_adc.h`
+- [x] T112 [P] Fix host stub `usleep` warning in `components/platform/ra08h/platform_tick.c`
+- [x] T113 Mark Phase 7 T044–T054 complete (LoRa implemented; checklist drift closed)
+- [x] T114 Document 14 dBm LoRa bench workaround in `contracts/telemetry-lora.md`; LoRa budget uses filtered `battery_mv` in `main/main.c`
+- [x] T115 Record English-as-canonical policy in `nomenclatura-codigo.md`
+
+### P1 — Bench (requires hardware)
+
+- [x] T116 Execute QS-19 — monitor ≥60 s, confirm heartbeat without freeze; record in `implementation-notes.md` (partial pass 2026-06-25; re-flash for TRACE-off build)
+- [x] T117 [P] Execute QS-08 — capture UART lines, verify against `contracts/uart-diagnostics.md` (pass on captured lines)
+- [ ] T118 [P] Execute QS-15 — visual LED/lamp GPIO vs `led=` triple
+- [ ] T119 [P] Execute QS-16 — multimeter vs `mains_mv`/`vbat_mv`
+- [ ] T120 Execute QS-09 — LoRa frame at gateway; restore 22 dBm in `lora_radio.c` only after PSU OK
+- [ ] T105 Bench QS-20 + update `implementation-notes.md`
+
+### P2 — Deferred (future phases)
+
+- [x] T121 [P] MCU IWDG watchdog + reset-reason boot log in `components/platform/ra08h/platform_watchdog.c`
+- [x] T122 [P] CI host `ctest` — `scripts/run-host-tests.sh` (CMake + ctest)
+- [x] T123 Retire ESP-IDF scaffold — `sdkconfig.defaults` marked legacy; README RA-08H-first
+- [ ] T124 US4 panic port — continue Phase 8 T056–T065 after `vendor/ra08h-panic` offline clone
+
+---
+
 ## Task Summary
 
 | Phase | Task IDs | Count |
@@ -325,6 +367,7 @@ transitioning to battery. Root cause: `board_adc` ignores rail &lt; 500 mV (rese
 | Supervisory loop | T084–T089 | 6 |
 | Emergency restore | T090–T098 | 9 |
 | Mains-loss fix | T099–T105 | 7 |
-| **Total** | T001–T105 | **105** |
+| Reliability & bench | T106–T124 | 19 |
+| **Total** | T001–T124 | **124** |
 
-**MVP scope**: US1 + US2 + UART + P3 LoRa. US4 panic **deferred**.
+**MVP scope**: US1 + US2 + UART + P3 LoRa. **Next bench slice**: T116–T120. US4 panic **deferred** (T124).

@@ -24,7 +24,7 @@ Mirror of `ra08h-dp-comm` `src/app.c`:
 |---|---|
 | Frequency | 915 MHz (`SetChannel(915000000)`) |
 | Modem | `MODEM_LORA` |
-| TX power | 22 dBm |
+| TX power | 22 dBm (contract); **14 dBm in firmware** until bench PSU validated (brownout at 22 dBm) |
 | Bandwidth | 500 kHz (`LORA_BANDWIDTH = 2`) |
 | Spreading factor | SF7 |
 | Coding rate | 4/5 (`LORA_CODINGRATE = 1`) |

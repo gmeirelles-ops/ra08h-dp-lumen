@@ -814,5 +814,5 @@ Ao terminar uma alteração, responder com:
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/001-emergency-luminaire-firmware/plan.md
+at /app/specs/001-emergency-luminaire-firmware/plan.md
 <!-- SPECKIT END -->

@@ -1,3 +1,4 @@
+#include "diag_config.h"
 #include "platform_uart.h"
 
 #include <stddef.h>
@@ -15,6 +16,10 @@
 #define CONFIG_DEBUG_UART UART0
 #endif
 
+/* Evita travar o loop principal se o host USB não drenar o UART a tempo. */
+#define UART_TX_FIFO_WAIT_MAX  2000U
+#define UART_WRITE_MAX_BYTES   128U
+
 void platform_uart_init(void)
 {
 #ifndef DP_LUMEN_PLATFORM_STUB
@@ -31,6 +36,7 @@ void platform_uart_init(void)
 
 void platform_boot_log(const char *module)
 {
+#ifdef DP_LUMEN_BOOT_LOG
     char linha[72];
 
     if (module == NULL) {
@@ -39,7 +45,26 @@ void platform_boot_log(const char *module)
 
     snprintf(linha, sizeof(linha), "DP-LUMEN BOOT module=%s ok\r\n", module);
     platform_uart_write(linha, strlen(linha));
+#else
+    (void)module;
+#endif
 }
+
+#ifndef DP_LUMEN_PLATFORM_STUB
+static bool uart_try_send_byte(uint8_t byte)
+{
+    uint32_t spins = UART_TX_FIFO_WAIT_MAX;
+
+    while (uart_get_flag_status(CONFIG_DEBUG_UART, UART_FLAG_TX_FIFO_FULL) == SET) {
+        if (spins-- == 0U) {
+            return false;
+        }
+    }
+
+    uart_send_data(CONFIG_DEBUG_UART, byte);
+    return true;
+}
+#endif
 
 void platform_uart_write(const char *dados, size_t tamanho)
 {
@@ -47,12 +72,18 @@ void platform_uart_write(const char *dados, size_t tamanho)
         return;
     }
 
+    if (tamanho > UART_WRITE_MAX_BYTES) {
+        tamanho = UART_WRITE_MAX_BYTES;
+    }
+
 #ifdef DP_LUMEN_PLATFORM_STUB
     fwrite(dados, 1, tamanho, stdout);
     fflush(stdout);
 #else
     for (size_t i = 0; i < tamanho; i++) {
-        uart_send_data(CONFIG_DEBUG_UART, (uint8_t)dados[i]);
+        if (!uart_try_send_byte((uint8_t)dados[i])) {
+            break;
+        }
     }
 #endif
 }

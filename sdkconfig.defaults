@@ -1,1 +1,5 @@
+# Legacy ESP-IDF template artifact — not used by RA-08H dp-lumen firmware.
+# Build target: sdk/ra08h-dp-lumen/Makefile (Tremo SDK).
+# Kept for reference only; safe to delete when ESP scaffold is fully removed.
+
 CONFIG_IDF_TARGET="esp32s3"

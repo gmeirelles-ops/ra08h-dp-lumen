@@ -14,12 +14,12 @@ Hardware de referência: `hw-dp-lumen/04. Projeto` (KiCad rev v0.0.1).
 | Target | **RA-08H** (ASR6601) |
 | SDK | ASR6601 / Ai-Thinker RA-08H (migração pendente) |
 | Hardware | `hw-dp-lumen/04. Projeto` v0.0.1 |
-| Constituição | v2.0.0 (2026-06-24) |
+| Constituição | v2.4.0 (dual mode AC + battery) |
 | Remoto | `git@github.com:gmeirelles-ops/ra08h-dp-lumen.git` |
-| Firmware | P1+P2+P3 implementados; código C em **português**; testes de domínio no host |
+| Firmware | US1+US2+P3 LoRa; código C em **inglês**; testes host via `scripts/run-host-tests.sh` |
 
-> **Nota:** o build oficial usa **CMake + RA-08H SDK** (`RA08H_SDK_PATH`). Sem o SDK,
-> o projeto compila em modo **stub** com `gcc` para validação de lógica e testes unitários.
+> **Nota:** build de dispositivo em `sdk/ra08h-dp-lumen/` (Tremo SDK em `/sdk` no devcontainer).
+> Testes de domínio no host: `./scripts/run-host-tests.sh` (CMake + ctest, stub `DP_LUMEN_PLATFORM_STUB`).
 
 ## Build (RA-08H / stub)
 
@@ -75,9 +75,8 @@ Não executar flash/erase sem autorização explícita (AGENTS.md).
 
 ## Nomenclatura do código
 
-Desde 2026-06-25, funções, tipos e strings UART do firmware estão em **português**
-(`sm_luminaria`, `placa_adc`, `diag_uart`, …). Mapeamento completo:
-[`specs/001-emergency-luminaire-firmware/nomenclatura-codigo.md`](specs/001-emergency-luminaire-firmware/nomenclatura-codigo.md).
+Identificadores C e strings UART de produto estão em **inglês** (`luminaire_sm`, `uart_diag`, …).
+Política vigente: [`nomenclatura-codigo.md`](specs/001-emergency-luminaire-firmware/nomenclatura-codigo.md).
 
 Estrutura principal:
 

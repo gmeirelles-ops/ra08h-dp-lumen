@@ -1,5 +1,66 @@
 #include "diag_trace.h"
 
+#ifndef DP_LUMEN_TRACE
+
+void diag_trace_init(void)
+{
+}
+
+void diag_trace_boot_adc(const board_adc_readings_t *adc, bool raw_pwr, bool raw_tst)
+{
+    (void)adc;
+    (void)raw_pwr;
+    (void)raw_tst;
+}
+
+void diag_trace_adc(const board_adc_readings_t *adc, bool rede_poll_novo)
+{
+    (void)adc;
+    (void)rede_poll_novo;
+}
+
+void diag_trace_mains_edge(bool rede_anterior, bool rede_atual)
+{
+    (void)rede_anterior;
+    (void)rede_atual;
+}
+
+void diag_trace_buttons(bool raw_pwr, bool raw_tst, bool edge_pwr, bool held_tst)
+{
+    (void)raw_pwr;
+    (void)raw_tst;
+    (void)edge_pwr;
+    (void)held_tst;
+}
+
+void diag_trace_state(const luminaire_state_t *before, const luminaire_state_t *after,
+                      diag_button_t diag_btn)
+{
+    (void)before;
+    (void)after;
+    (void)diag_btn;
+}
+
+void diag_trace_outputs(bool lamp, bool led_rede, bool led_bateria, bool led_carga)
+{
+    (void)lamp;
+    (void)led_rede;
+    (void)led_bateria;
+    (void)led_carga;
+}
+
+void diag_trace_heartbeat(uint32_t tick, const board_adc_readings_t *adc,
+                          bool raw_pwr, bool raw_tst, const luminaire_state_t *state)
+{
+    (void)tick;
+    (void)adc;
+    (void)raw_pwr;
+    (void)raw_tst;
+    (void)state;
+}
+
+#else
+
 #include <stdio.h>
 #include <string.h>
 
@@ -9,7 +70,7 @@
 #include "platform_uart.h"
 
 #define RASTREIO_HEARTBEAT_MS 2000
-#define RASTREIO_BAT_DELTA_MV   50u
+#define RASTREIO_BAT_DELTA_MV  100u
 #define RASTREIO_TRILHO_DELTA_MV 100u
 
 static uint32_t s_ultimo_heartbeat_ms;
@@ -199,7 +260,7 @@ void diag_trace_buttons(bool raw_pwr, bool raw_tst, bool edge_pwr, bool held_tst
 }
 
 void diag_trace_state(const luminaire_state_t *before, const luminaire_state_t *after,
-                          diag_button_t diag_btn)
+                      diag_button_t diag_btn)
 {
     char linha[256];
     bool mudou = false;
@@ -260,7 +321,7 @@ void diag_trace_outputs(bool lamp, bool led_rede, bool led_bateria, bool led_car
 }
 
 void diag_trace_heartbeat(uint32_t tick, const board_adc_readings_t *adc,
-                             bool raw_pwr, bool raw_tst, const luminaire_state_t *state)
+                          bool raw_pwr, bool raw_tst, const luminaire_state_t *state)
 {
     char linha[256];
     uint32_t agora = platform_millis();
@@ -289,3 +350,5 @@ void diag_trace_heartbeat(uint32_t tick, const board_adc_readings_t *adc,
     rastreio_emitir(linha);
     s_ultimo_heartbeat_ms = agora;
 }
+
+#endif

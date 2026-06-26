@@ -1,3 +1,4 @@
+#include "diag_config.h"
 #include "loop_diag.h"
 
 #include <stdio.h>
@@ -8,7 +9,9 @@
 
 #define DIAG_LOOP_EMITIR_MS       1000
 #define DIAG_LOOP_ESTAGIO_EMIT_MS 200
+#define DIAG_LOOP_STALL_MS        500
 
+#ifdef DP_LUMEN_LOOP_DEBUG
 static const char *nome_estagio(loop_stage_t estagio)
 {
     switch (estagio) {
@@ -42,17 +45,21 @@ static const char *nome_estagio(loop_stage_t estagio)
         return "?";
     }
 }
+#endif
 
 static loop_stage_t s_estagio;
 static loop_stage_t s_estagio_emit_anterior;
 static uint32_t s_ticks_loop;
 static uint32_t s_ultimo_heartbeat_ms;
 static uint32_t s_ultima_emissao_estagio_ms;
+static uint32_t s_ultimo_tick_done_ms;
+static bool s_stall_reported;
 
 static void loop_diag_emit_full(const char *reason, bool mains_present, uint32_t mains_mv,
                                 uint32_t vbat_mv, bool lora_busy,
                                 uint32_t telem_suppress_ticks, bool test_held)
 {
+#ifdef DP_LUMEN_LOOP_DEBUG
     char linha[192];
 
     snprintf(linha, sizeof(linha),
@@ -69,6 +76,15 @@ static void loop_diag_emit_full(const char *reason, bool mains_present, uint32_t
              test_held ? 1 : 0);
 
     platform_uart_write(linha, strlen(linha));
+#else
+    (void)reason;
+    (void)mains_present;
+    (void)mains_mv;
+    (void)vbat_mv;
+    (void)lora_busy;
+    (void)telem_suppress_ticks;
+    (void)test_held;
+#endif
 }
 
 void loop_diag_init(void)
@@ -78,6 +94,8 @@ void loop_diag_init(void)
     s_ticks_loop = 0;
     s_ultimo_heartbeat_ms = 0;
     s_ultima_emissao_estagio_ms = 0;
+    s_ultimo_tick_done_ms = 0;
+    s_stall_reported = false;
 }
 
 void loop_diag_mark(loop_stage_t estagio)
@@ -88,11 +106,32 @@ void loop_diag_mark(loop_stage_t estagio)
 void loop_diag_tick_done(void)
 {
     s_ticks_loop++;
+    s_ultimo_tick_done_ms = platform_millis();
+    s_stall_reported = false;
+}
+
+void loop_diag_check_stall(void)
+{
+#ifdef DP_LUMEN_LOOP_DEBUG
+    uint32_t agora = platform_millis();
+
+    if (s_ultimo_tick_done_ms == 0 || s_stall_reported) {
+        return;
+    }
+
+    if ((agora - s_ultimo_tick_done_ms) < DIAG_LOOP_STALL_MS) {
+        return;
+    }
+
+    loop_diag_emit_full("stall", 0, 0, 0, false, 0, false);
+    s_stall_reported = true;
+#endif
 }
 
 void loop_diag_heartbeat(bool mains_present, uint32_t trilho_mv, uint32_t battery_mv,
                          bool lora_ocupado, uint32_t ticks_suprimir_telem, bool teste_mantido)
 {
+#ifdef DP_LUMEN_LOOP_DEBUG
     uint32_t agora = platform_millis();
     bool estagio_mudou = (s_estagio != s_estagio_emit_anterior);
     bool heartbeat_devido = (agora - s_ultimo_heartbeat_ms) >= DIAG_LOOP_EMITIR_MS;
@@ -114,4 +153,5 @@ void loop_diag_heartbeat(bool mains_present, uint32_t trilho_mv, uint32_t batter
         s_ultimo_heartbeat_ms = agora;
         s_estagio_emit_anterior = s_estagio;
     }
+#endif
 }

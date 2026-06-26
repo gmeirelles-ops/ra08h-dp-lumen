@@ -1,3 +1,4 @@
+#include "diag_config.h"
 #include "uart_diag.h"
 
 #include <stdio.h>
@@ -88,15 +89,16 @@ static bool state_changed(const luminaire_state_t *state, diag_button_t btn,
         return true;
     }
 
+    (void)mains_mv;
+    (void)battery_mv;
+
     return s_cache.mode != state->mode ||
            s_cache.mains != state->mains ||
            s_cache.battery != state->battery ||
            s_cache.load != state->load ||
            s_cache.led_status != state->led_status ||
            s_cache.led_battery != state->led_battery ||
-           s_cache.led_load != state->led_load ||
-           s_cache.mains_sense_mv != mains_mv ||
-           s_cache.battery_mv != battery_mv;
+           s_cache.led_load != state->led_load;
 }
 
 static bool limite_taxa_ok(void)
@@ -138,6 +140,13 @@ void uart_diag_poll(const luminaire_state_t *state, diag_button_t btn,
     if (state == NULL) {
         return;
     }
+
+#ifndef DP_LUMEN_UART_DEBUG
+    (void)btn;
+    (void)mains_mv;
+    (void)battery_mv;
+    return;
+#endif
 
     if (heartbeat_devido()) {
         s_cache_valid = false;

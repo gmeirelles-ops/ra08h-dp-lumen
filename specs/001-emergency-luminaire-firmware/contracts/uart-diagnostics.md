@@ -8,56 +8,71 @@
 ## Purpose
 
 Field support reads structured single-line logs without exposing LoRa keys or RF
-parameters (constitution IV). Extended fields (`rede_mv`, `bateria_mv`) support bench
+parameters (constitution IV). Extended fields (`mains_mv`, `vbat_mv`) support bench
 calibration (FR-032).
+
+**Language (2026-06-25)**: product UART uses **English** field names and values.
+Portuguese names in older specs are deprecated; see [nomenclatura-codigo.md](../nomenclatura-codigo.md).
 
 ## Log format
 
-One line per state change, debounced button event, voltage change, or periodic
-heartbeat (~1 s):
+One line per state change, debounced button event, or periodic heartbeat (~1 s).
+Voltage fields appear on heartbeat and when emitted; product lines do **not** emit
+on every mV twitch (band/mode/LED/load/button changes only).
 
 ```text
-DP-LUMEN modo=<modo> rede=<0|1> bateria=<faixa> carga=<ligada|desligada> led=<rede,bateria,carga> botao=<...> rede_mv=<mV> bateria_mv=<mV>
+DP-LUMEN mode=<mode> mains=<0|1> batt=<band> load=<on|off> led=<status,battery,load> btn=<...> mains_mv=<mV> vbat_mv=<mV>
 ```
 
 ### Field values
 
 | Field | Values |
 |---|---|
-| `modo` | `rede`, `bateria` |
-| `rede` | `0` ausente, `1` presente (filtro IO11 `trilho_mv`, FR-036) |
-| `bateria` | `carregada`, `normal`, `baixa`, `critica`, `ausente` |
-| `carga` | `ligada`, `desligada` |
-| `led` | três chars — `1`/`0` para LEDs rede, bateria, carga |
-| `botao` | ver tabela abaixo |
-| `rede_mv` | milivolts unsigned no sentido +12V (pós-divisor) |
-| `bateria_mv` | milivolts unsigned no sentido bateria (pós-divisor) |
+| `mode` | `mains`, `battery` |
+| `mains` | `0` absent, `1` present (IO11 rail filter, FR-036) |
+| `batt` | `charged`, `normal`, `low`, `critical`, `absent` |
+| `load` | `on`, `off` |
+| `led` | three chars — `1`/`0` for status, battery-low, charged LEDs |
+| `btn` | see table below |
+| `mains_mv` | unsigned mV on +12V sense rail (post-divider) |
+| `vbat_mv` | unsigned mV on battery sense (filtered EMA for display) |
 
 ### Coherence rules (FR-031)
 
-- `led` dígito 0 (rede) MUST igualar `rede` (1 → ON, 0 → OFF).
-- `led` dígito 1 (bateria) MUST igualar 1 iff `bateria` é `baixa` ou `critica`.
-- `led` dígito 2 (carga) MUST igualar 1 iff `bateria=carregada`.
-- `carga=ligada` MUST coincidir com saída da lâmpada; triplo `led` MUST coincidir com GPIO.
-- Combinações contraditórias são violação de contrato.
+- `led` digit 0 (status) MUST match `mains` (1 → ON, 0 → OFF).
+- `led` digit 1 (battery) MUST be 1 iff `batt` is `low` or `critical`.
+- `led` digit 2 (load/charged) MUST be 1 iff `batt=charged`.
+- `load=on` MUST match lamp output; `led` triple MUST match GPIO.
+- Contradictory combinations are contract violations.
 
-### `botao` values
+### `btn` values
 
 | Value | Meaning |
 |---|---|
-| `nenhum` | Tick sem atividade de botão |
-| `power` | `btn.power` aceito (modo bateria) |
-| `teste` | `btn.test` aceito (modo rede) |
-| `ignorado:power` | Pressão em modo rede ou faixa crítica |
-| `ignorado:teste` | Pressão em modo bateria |
+| `none` | Tick with no button activity |
+| `power` | `btn.power` accepted (battery mode) |
+| `test` | `btn.test` accepted (mains mode) |
+| `ignored:power` | Press in mains mode or critical band |
+| `ignored:test` | Press in battery mode |
+
+## Debug lines (non-product)
+
+Controlled by `DP_LUMEN_MONITOR_LOG` in `components/diag/diag_config.h` (comment out
+and rebuild for a quiet monitor).
+
+- `DP-LUMEN DBG` — loop supervisor (`loop_diag.c`)
+- `DP-LUMEN TRACE` — verbose bench trace (`diag_trace.c`)
+- `DP-LUMEN mode=…` — product state lines (`uart_diag.c`)
+
+`DP-LUMEN BOOT reset_reason=…` always prints once at boot.
 
 ## Examples
 
 ```text
-DP-LUMEN modo=rede rede=1 bateria=carregada carga=desligada led=101 botao=nenhum rede_mv=12100 bateria_mv=6850
-DP-LUMEN modo=rede rede=1 bateria=ausente carga=desligada led=100 botao=nenhum rede_mv=11950 bateria_mv=2100
-DP-LUMEN modo=bateria rede=0 bateria=baixa carga=ligada led=010 botao=nenhum rede_mv=0 bateria_mv=5750
-DP-LUMEN modo=rede rede=1 bateria=critica carga=desligada led=010 botao=nenhum rede_mv=11200 bateria_mv=5300
+DP-LUMEN mode=mains mains=1 batt=charged load=off led=101 btn=none mains_mv=12100 vbat_mv=6850
+DP-LUMEN mode=mains mains=1 batt=absent load=off led=100 btn=none mains_mv=11950 vbat_mv=2100
+DP-LUMEN mode=battery mains=0 batt=low load=on led=010 btn=none mains_mv=0 vbat_mv=5750
+DP-LUMEN mode=mains mains=1 batt=critical load=off led=010 btn=none mains_mv=11200 vbat_mv=5300
 ```
 
 ## Rules
@@ -66,12 +81,14 @@ DP-LUMEN modo=rede rede=1 bateria=critica carga=desligada led=010 botao=nenhum r
 - First line after boot/reset MUST appear within 2 s when conditions are stable (FR-033).
 - MUST NOT log credentials, LoRa keys, DevEUI, or join payloads.
 - Rate limit: max 10 lines/s (burst protection).
+- UART TX MUST NOT block the 50 ms supervisory loop (drop bytes if FIFO full).
 
 ## Consumer
 
 Human technician via USB-UART adapter on J2 during bench and field diagnosis.
 
-## Implementação
+## Implementation
 
-- Módulo: `components/diag/diag_uart.c` (`diag_uart_poll`, `diag_uart_iniciar`)
-- Debug de loop: `components/diag/diag_loop.c` — prefixo `DP-LUMEN DBG`
+- Product: `components/diag/uart_diag.c` (`uart_diag_poll`, `uart_diag_init`)
+- Loop debug: `components/diag/loop_diag.c` — prefix `DP-LUMEN DBG`
+- Optional trace: `components/diag/diag_trace.c` — `-DDP_LUMEN_TRACE`

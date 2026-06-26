@@ -1,13 +1,18 @@
-# Nomenclatura do código (português)
+# Nomenclatura do código
 
-**Data**: 2026-06-25  
+**Data**: 2026-06-25 (atualizado Phase 14)  
 **Feature**: `001-emergency-luminaire-firmware`
 
-O código-fonte C do firmware usa **identificadores em português** (funções, tipos,
-enums, campos de struct e strings UART). Artefatos Spec Kit anteriores a esta data
-podem citar nomes em inglês — use esta tabela como referência.
+## Política vigente (Phase 14)
 
-## Arquivos
+O código-fonte C usa **identificadores em inglês** (funções, tipos, enums, structs).
+Strings UART de produto também em inglês — ver
+[contracts/uart-diagnostics.md](./contracts/uart-diagnostics.md).
+
+A tabela abaixo documenta o rename PT **planejado mas não executado**. Não aplicar
+rename sem nova decisão de produto e tarefa Spec Kit dedicada.
+
+## Arquivos (planejado PT → atual EN)
 
 | Antes (inglês) | Atual (português) |
 |---|---|

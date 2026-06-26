@@ -6,6 +6,7 @@
 #include "platform_init.h"
 #include "platform_tick.h"
 #include "platform_uart.h"
+#include "platform_watchdog.h"
 #include "telemetry.h"
 #include "telemetry_codec.h"
 #include "uart_diag.h"
@@ -19,13 +20,13 @@
 /* Suprime TX LoRa brevemente após queda de rede (FR-042). */
 #define TELEMETRY_TICKS_SUPPRESS           40u
 /* Após boot: aguardar before do 1º TX LoRa (evita brownout no tick 1). */
-#define TELEMETRY_TICKS_SUPPRESS_BOOT      200u
+#define TELEMETRY_TICKS_SUPPRESS_BOOT      1200u
 /* Reagenda TX quando condições de energia não permitem (FR-042). */
 #define TELEMETRY_TICKS_RESCHEDULE_LORA     1200u
 /* Aguarda após apagar lâmpada before de TX LoRa (pico de consumo). */
 #define TELEMETRY_TICKS_AFTER_LOAD_OFF     200u
 /* Tensão mínima em J3 para TX LoRa sem risco de brownout em bancada. */
-#define TELEMETRY_BATTERY_MIN_TX_MV        5900u
+#define TELEMETRY_BATTERY_MIN_TX_MV        6200u
 /* Faixa de bateria estável before de contar como mudança (ADC ruidoso). */
 #define TELEMETRY_BAND_STABLE_TICKS      20u
 
@@ -134,6 +135,9 @@ static void telemetry_service(const luminaire_state_t *state, uint32_t battery_m
     if (tamanho > 0 && lora_radio_send(frame, tamanho)) {
         s_last_trigger = atual;
         s_ticks_desde_tx = 0;
+        telemetry_reschedule_lora();
+    } else {
+        telemetry_reschedule_lora();
     }
 }
 
@@ -145,53 +149,54 @@ int main(void)
 
     platform_init();
     platform_tick_init();
-    platform_boot_log("platform_tick");
+    platform_watchdog_init();
+    
 
     board_gpio_init();
-    platform_boot_log("board_gpio");
+    
 
     board_adc_init();
-    platform_boot_log("board_adc");
+    
 
     uart_diag_init();
     diag_trace_init();
-    platform_boot_log("uart_diag");
+    
 
     loop_diag_init();
-    platform_boot_log("loop_diag");
+   
 
     lora_radio_init();
-    platform_boot_log("lora_radio");
+   
 
     debounce_init(&s_deb_power);
     debounce_set_ticks(&s_deb_power, DEBOUNCE_TICKS_POWER);
-    platform_boot_log("debounce_power");
+    
 
     debounce_init(&s_deb_test);
-    platform_boot_log("debounce_test");
+    
 
     for (int i = 0; i < 5; i++) {
         board_adc_sample(&adc);
         platform_tick_wait();
     }
-    platform_boot_log("adc_stabilization");
+   
 
     raw_pwr = board_gpio_read_btn_power();
     raw_tst = board_gpio_read_btn_test();
     diag_trace_boot_adc(&adc, raw_pwr, raw_tst);
 
     luminaire_sm_init(&s_state, adc.mains_present, adc.battery_mv);
-    platform_boot_log("luminaire_sm");
+
 
     luminaire_sm_apply_outputs(&s_state);
     diag_trace_outputs(s_state.load == LOAD_STATE_ON,
                          s_state.led_status,
                          s_state.led_battery,
                          s_state.led_load);
-    platform_boot_log("luminaire_sm_outputs");
+    
 
     uart_diag_poll(&s_state, DIAG_BTN_NONE, adc.mains_sense_mv, adc.battery_mv);
-    platform_boot_log("boot_complete");
+    
 
     s_last_trigger = telemetry_trigger_from_state(&s_state);
     s_ticks_desde_tx = 0;
@@ -202,11 +207,12 @@ int main(void)
     s_load_on_prev = (s_state.load == LOAD_STATE_ON);
     s_telemetry_band_candidate = s_state.battery;
     s_band_stable_count = TELEMETRY_BAND_STABLE_TICKS;
-    platform_boot_log("loop_started");
+   
 
     while (1) {
         loop_diag_mark(LOOP_STAGE_WAIT);
         platform_tick_wait();
+        loop_diag_check_stall();
 
         loop_diag_mark(LOOP_STAGE_ADC);
         board_adc_sample(&adc);
@@ -266,12 +272,13 @@ int main(void)
             s_ticks_suppress_telemetry--;
         } else {
             loop_diag_mark(LOOP_STAGE_TELEM_PRE);
-            telemetry_service(&s_state, adc.vbat_j3_mv);
+            telemetry_service(&s_state, adc.battery_mv);
             loop_diag_mark(LOOP_STAGE_TELEM_POST);
         }
 
         loop_diag_mark(LOOP_STAGE_END);
         loop_diag_tick_done();
+        platform_watchdog_feed();
         s_tick_loop++;
         diag_trace_heartbeat(s_tick_loop, &adc, raw_pwr, raw_tst, &s_state);
         loop_diag_heartbeat(adc.mains_present, adc.mains_mv, adc.vbat_j3_mv,

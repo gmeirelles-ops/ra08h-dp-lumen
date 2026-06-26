@@ -26,6 +26,9 @@ void loop_diag_mark(loop_stage_t estagio);
 
 void loop_diag_tick_done(void);
 
+/* Chamar no início de cada iteração do loop (após platform_tick_wait). */
+void loop_diag_check_stall(void);
+
 void loop_diag_heartbeat(bool mains_present, uint32_t trilho_mv, uint32_t battery_mv,
                          bool lora_ocupado, uint32_t ticks_suprimir_telem, bool teste_mantido);
 
