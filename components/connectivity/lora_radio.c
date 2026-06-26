@@ -4,12 +4,13 @@
 
 #include <string.h>
 
+#include "lora_config.h"
 #include "platform_tick.h"
 #include "timer.h"
 #include "radio.h"
 #include "rtc-board.h"
 
-#define LORA_RF_FREQUENCIA         915000000UL
+#define LORA_RF_FREQUENCIA         LORA_RF_FREQUENCY_HZ
 /* Contrato: 22 dBm (telemetry-lora.md). 14 dBm em firmware até validação de PSU
  * em bancada — TX a 22 dBm causava reset por brownout (FR-042). */
 #define LORA_POTENCIA_TX           14

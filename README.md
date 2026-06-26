@@ -55,11 +55,11 @@ placa em modo BOOT/download (ver acima) e autorização explícita.
 
 ### Telemetria LoRa P2P (P3)
 
-Uplink-only, compatível com o gateway `ra08h-dp-comm` (915 MHz, BW500, SF7, CR4/5,
-22 dBm). Payload de 3 bytes `[product_id=4][flags AC/carga][bateria %]`, com checksum
-+ `crypt` idênticos ao gateway (`checksum_calcular` / `criptografar_bytes` no código).
-Envio por mudança (modo/faixa/carga/rede) e heartbeat de 15 min. Contrato:
-`specs/001-emergency-luminaire-firmware/contracts/telemetry-lora.md`.
+Uplink-only, compatível com o gateway `ra08h-dp-comm` (**923.5 MHz** bancada; BW500, SF7, CR4/5,
+22 dBm). Payload **4 bytes** `[product_id=4][flags][battery_pct][mains_rail]` (5 B
+on-air with checksum), com checksum + `crypt` idênticos ao gateway. Contrato:
+`specs/001-emergency-luminaire-firmware/contracts/telemetry-lora.md` e
+`contracts/gateway-decode-v11.md`.
 
 **Problemas comuns**
 

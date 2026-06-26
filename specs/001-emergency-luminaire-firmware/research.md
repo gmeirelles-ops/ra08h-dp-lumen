@@ -135,21 +135,12 @@ otherwise; `board_gpio` centralizes polarity.
 `ra08h-dp-comm` gateway. Radio params: 915 MHz, BW 500 kHz, SF7, CR 4/5, 22 dBm,
 preamble 8, CRC on, IQ off, TX timeout 3000 ms. On-air frame =
 `crypt([checksum, payload])` with `checksum_calc` (two's complement) and `crypt`
-(bitwise NOT), copied verbatim from the gateway. Payload = 3 bytes
-`[product_id, status_flags, battery_pct]`. Full contract in
-[`contracts/telemetry-lora.md`](./contracts/telemetry-lora.md).
+(bitwise NOT), copied verbatim from the gateway. Payload = **4 bytes** v1.1
+`[product_id, status_flags, battery_pct, mains_rail]` (5 bytes on-air with checksum).
+Full contract in [`contracts/telemetry-lora.md`](./contracts/telemetry-lora.md);
+gateway decode in [`contracts/gateway-decode-v11.md`](./contracts/gateway-decode-v11.md).
 
-**Rationale**: The user already runs the `ra08h-dp-comm` gateway and wants its
-telemetry path reused. P2P avoids LoRaWAN provisioning/keys/network server and is
-the minimal change to get uplinks decoded by the existing gateway. dp-lumen sends
-raw bytes; base64 is only the gateway's UART-side encoding.
-
-**Alternatives considered**:
-- *LoRaWAN Class A*: better for multi-gateway fleets but requires keys, join, and a
-  network server; rejected — no gateway/NS available and out of scope this version.
-- *New P2P framing*: rejected — would break the existing gateway decoder.
-
-**Triggers**: on-change (mode/band/load/mains) immediate via the 50 ms loop
+**Triggers**: on-change (mode/band/load/mains/**LEDs**/**mains_rail** ≥2 steps) +
 (satisfies SC-005 ≤ 60 s) + 15 min heartbeat (FR-019). Telemetry continues in
 `critical` band (load off, `battery_pct` = 0). Failed
 TX never blocks emergency operation and does **not** reset the MCU (the gateway
@@ -579,6 +570,31 @@ violates FR-005 (`led.status` OFF in battery). Matches constitution v2.4.0.
 
 **Implement scope** (Phase 13): fix `board_adc.c` filter; `main.c` LoRa guard;
 FR-040/041; QS-20 bench.
+
+---
+
+## 18. LoRa payload v1.1 — legacy `app.c` mapping (2026-06-25)
+
+**Decision**: Extend P2P payload to **4 bytes** (5 on-air) for `ra08h-dp-comm`:
+LED flags in `status_flags` bits 3–5, `mode_battery` bit 6, `mains_rail` byte 3.
+Keep `checksum_calc` + `crypt` unchanged.
+
+**Legacy reference** (Andre Lopes `app.c`, 2023): 8 B `ChipId` + `BTN_TYPE` + battery +
+buttons; `hw_reset()` after TX — **not** adopted.
+
+| Legacy | dp-lumen v1.1 |
+|---|---|
+| `ChipId[8]` | Future v2 (not in v1.1) |
+| `BTN_TYPE` | `product_id = 4` |
+| `battery_sensor` | `battery_pct` |
+| `btn0` | `load_on` bit (partial) |
+| — | `led_status` / `led_battery` / `led_load` bits |
+| — | `mains_rail` from IO11 +12V sense |
+
+**Rationale**: Fleet gateway already decodes dp-lumen framing; v1.1 adds installer-
+visible LED state and rail voltage without legacy ChipId frame size.
+
+**Gateway**: requires `PAYLOAD_LEN = 4` — see `contracts/gateway-decode-v11.md`.
 
 ---
 

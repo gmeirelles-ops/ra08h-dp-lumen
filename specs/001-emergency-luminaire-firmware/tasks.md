@@ -371,3 +371,19 @@ host unit tests pass.
 | **Total** | T001–T124 | **124** |
 
 **MVP scope**: US1 + US2 + UART + P3 LoRa. **Next bench slice**: T116–T120. US4 panic **deferred** (T124).
+
+---
+
+## Phase 15: LoRa payload v1.1 (LEDs + mains_rail) — 2026-06-25
+
+**Goal**: 4-byte payload with LED flags and encoded +12V rail; gateway decode guide.
+
+**Independent Test**: QS-09 + `test_telemetry_codec` (5-byte on-air frame).
+
+- [x] T125 [US3] Update `contracts/telemetry-lora.md` and `contracts/gateway-decode-v11.md`
+- [x] T126 [US3] Update `spec.md` FR-017/FR-018 and `research.md` §18
+- [x] T127 [US3] Extend `telemetry_snapshot_t`, `telemetry_trigger_t`, `telemetry_codec` (4-byte payload)
+- [x] T128 [US3] Wire `main.c` — pass `mains_mv` to telemetry build/triggers/service
+- [x] T129 [P] [US3] Update `tests/unit/test_telemetry_codec.c` and `quickstart.md` QS-09
+- [ ] T130 [US3] Bench QS-09 with updated `ra08h-dp-comm` gateway (hardware)
+

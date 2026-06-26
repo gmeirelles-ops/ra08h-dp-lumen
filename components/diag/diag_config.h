@@ -3,17 +3,17 @@
 
 /*
  * UART monitor logging — edit this file and rebuild:
- *   cd sdk/ra08h-dp-lumen && make
+ *   bash scripts/ra08h-action.sh build
  *
- * Uncomment the line below to enable debug on the serial monitor (DBG heartbeat,
- * product state lines, verbose TRACE). Comment it out for a quiet monitor.
+ * Uncomment DP_LUMEN_MONITOR_LOG for product lines + DBG heartbeat on the monitor.
+ * Uncomment DP_LUMEN_TRACE only for deep bench trace (very verbose).
  */
-/* #define DP_LUMEN_MONITOR_LOG */
+#define DP_LUMEN_MONITOR_LOG
+/* #define DP_LUMEN_TRACE */
 
 #ifdef DP_LUMEN_MONITOR_LOG
 #define DP_LUMEN_UART_DEBUG 1
 #define DP_LUMEN_LOOP_DEBUG 1
-#define DP_LUMEN_TRACE        1
 #define DP_LUMEN_BOOT_LOG     1
 #endif
 

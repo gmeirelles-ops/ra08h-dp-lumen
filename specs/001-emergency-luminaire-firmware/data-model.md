@@ -77,3 +77,28 @@ void sm_luminaria_aplicar_saidas(const estado_luminaria_t *estado);
 ```
 
 `faixa_bateria_de_mv(uint32_t bateria_mv, …)` — pure function, unit-tested (`test_faixa_bateria.c`).
+
+## TelemetrySnapshot (`telemetry_snapshot_t`)
+
+Built by `telemetry_snapshot_build(state, battery_mv, mains_mv)` for LoRa uplink
+(contract v1.1 — 4-byte payload, 5 bytes on-air).
+
+| Field | Source | LoRa encoding |
+|---|---|---|
+| `product_id` | `TELEMETRY_PRODUCT_ID` (4) | byte 0 |
+| `mains_present` | `state.mains` | `status_flags` bit 0 |
+| `load_on` | `state.load` | bit 1 |
+| `panic_active` | US4 (future) | bit 2 |
+| `led_status` | `state.led_status` | bit 3 |
+| `led_battery` | `state.led_battery` | bit 4 |
+| `led_load` | `state.led_load` | bit 5 |
+| `mode_battery` | `mode == EMERGENCIA_BATERIA` | bit 6 |
+| `battery_pct` | `battery_pct_from_mv(battery_mv)` | byte 2 |
+| `mains_rail` | `clamp((mains_mv - 8000) / 16, 0, 255)` if mains present; else `0` | byte 3 |
+
+### Telemetry triggers (`telemetry_trigger_t`)
+
+TX on change of: mode, battery band, load, mains, any LED flag, or `mains_rail`
+delta ≥ `TELEMETRY_MAINS_RAIL_TRIGGER_DELTA` (2 steps ≈ 32 mV). Heartbeat 15 min
+unchanged (FR-019).
+

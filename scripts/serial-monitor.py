@@ -2,7 +2,7 @@
 """Serial monitor for dp-lumen UART diagnostic (J2 @ 115200).
 
 Keeps DTR/RTS low so opening the port does not reset the board or enter BOOT.
-Aligns on complete lines to avoid garbled partial frames when joining mid-stream.
+Prints every complete line; optional --dp-only hides non DP-LUMEN lines.
 """
 from __future__ import annotations
 
@@ -30,23 +30,24 @@ def open_port(port: str, baud: int) -> serial.Serial:
     return ser
 
 
-def is_valid_line(line: bytes) -> bool:
-    return line.startswith(LINE_PREFIX)
-
-
-def stream_lines(ser: serial.Serial) -> None:
+def stream_lines(ser: serial.Serial, dp_only: bool) -> None:
     buf = bytearray()
-    synced = False
     started = time.time()
     warned_idle = False
+    saw_dp = False
 
     while True:
         chunk = ser.read(4096)
         if chunk:
             buf.extend(chunk)
-        elif not synced and not warned_idle and (time.time() - started) >= 10.0:
+        elif not saw_dp and not warned_idle and (time.time() - started) >= 10.0:
             print(
-                "\n[hint] Sem linhas DP-LUMEN — pulse RST ou aguarde heartbeat (~10 s).",
+                "\n[hint] Sem mais linhas DP-LUMEN após 10 s.\n"
+                "  • Pulse RST na placa (monitor não reseta sozinho).\n"
+                "  • Ative DP_LUMEN_MONITOR_LOG em diag_config.h e rode: "
+                "ra08h-action.sh flash (rebuild+flash).\n"
+                "  • reset_reason=bor = queda de tensão — confira VBAT/mains.\n"
+                "  • LoRa TX só após ~60 s de boot (supressão inicial).",
                 file=sys.stderr,
             )
             warned_idle = True
@@ -56,10 +57,11 @@ def stream_lines(ser: serial.Serial) -> None:
             line = bytes(buf[: pos + 1])
             del buf[: pos + 1]
 
-            if not synced:
-                if not is_valid_line(line):
-                    continue
-                synced = True
+            if line.startswith(LINE_PREFIX):
+                saw_dp = True
+
+            if dp_only and not line.startswith(LINE_PREFIX):
+                continue
 
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
@@ -69,6 +71,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="dp-lumen UART diagnostic monitor")
     parser.add_argument("-p", "--port", default="/dev/ttyUSB0")
     parser.add_argument("-b", "--baud", type=int, default=115200)
+    parser.add_argument(
+        "--dp-only",
+        action="store_true",
+        help="Hide lines that do not start with DP-LUMEN",
+    )
     args = parser.parse_args()
 
     print(f"Monitor: {args.port} @ {args.baud} baud (UART diag J2)")
@@ -83,7 +90,7 @@ def main() -> int:
 
     try:
         with ser:
-            stream_lines(ser)
+            stream_lines(ser, args.dp_only)
     except KeyboardInterrupt:
         print("\n--- monitor closed ---")
     except serial.SerialException as exc:

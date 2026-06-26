@@ -61,8 +61,9 @@ Controlled by `DP_LUMEN_MONITOR_LOG` in `components/diag/diag_config.h` (comment
 and rebuild for a quiet monitor).
 
 - `DP-LUMEN DBG` — loop supervisor (`loop_diag.c`)
-- `DP-LUMEN TRACE` — verbose bench trace (`diag_trace.c`)
 - `DP-LUMEN mode=…` — product state lines (`uart_diag.c`)
+- `DP-LUMEN TRACE` — verbose bench trace (`diag_trace.c`); enable **`DP_LUMEN_TRACE`**
+  separately in `diag_config.h` (not included in `MONITOR_LOG` — too heavy for USB UART)
 
 `DP-LUMEN BOOT reset_reason=…` always prints once at boot.
 

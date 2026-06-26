@@ -68,9 +68,10 @@ static void telemetry_reschedule_lora(void)
     }
 }
 
-static telemetry_trigger_t telemetry_trigger_effective(const luminaire_state_t *state)
+static telemetry_trigger_t telemetry_trigger_effective(const luminaire_state_t *state,
+                                                       uint32_t mains_mv)
 {
-    telemetry_trigger_t trigger = telemetry_trigger_from_state(state);
+    telemetry_trigger_t trigger = telemetry_trigger_from_state(state, mains_mv);
 
     if (s_band_stable_count < TELEMETRY_BAND_STABLE_TICKS) {
         trigger.battery = s_last_trigger.battery;
@@ -108,13 +109,14 @@ static void telemetry_update_load_window(const luminaire_state_t *state)
     s_load_on_prev = carga_ligada;
 }
 
-static void telemetry_service(const luminaire_state_t *state, uint32_t battery_mv)
+static void telemetry_service(const luminaire_state_t *state, uint32_t battery_mv,
+                              uint32_t mains_mv)
 {
     if (lora_radio_busy() || state == NULL) {
         return;
     }
 
-    telemetry_trigger_t atual = telemetry_trigger_effective(state);
+    telemetry_trigger_t atual = telemetry_trigger_effective(state, mains_mv);
     bool mudou = telemetry_trigger_changed(&atual, &s_last_trigger);
 
     if (!mudou && s_ticks_desde_tx < TELEMETRY_TICKS_HEARTBEAT) {
@@ -127,7 +129,7 @@ static void telemetry_service(const luminaire_state_t *state, uint32_t battery_m
     }
 
     telemetry_snapshot_t snapshot;
-    telemetry_snapshot_build(&snapshot, state, battery_mv);
+    telemetry_snapshot_build(&snapshot, state, battery_mv, mains_mv);
 
     uint8_t frame[TELEMETRY_FRAME_SIZE];
     size_t tamanho = telemetry_encode(&snapshot, frame, sizeof(frame));
@@ -198,7 +200,7 @@ int main(void)
     uart_diag_poll(&s_state, DIAG_BTN_NONE, adc.mains_sense_mv, adc.battery_mv);
     
 
-    s_last_trigger = telemetry_trigger_from_state(&s_state);
+    s_last_trigger = telemetry_trigger_from_state(&s_state, adc.mains_mv);
     s_ticks_desde_tx = 0;
     s_mains_present_prev = adc.mains_present;
     s_ticks_suppress_telemetry = TELEMETRY_TICKS_SUPPRESS_BOOT;
@@ -272,7 +274,7 @@ int main(void)
             s_ticks_suppress_telemetry--;
         } else {
             loop_diag_mark(LOOP_STAGE_TELEM_PRE);
-            telemetry_service(&s_state, adc.battery_mv);
+            telemetry_service(&s_state, adc.battery_mv, adc.mains_mv);
             loop_diag_mark(LOOP_STAGE_TELEM_POST);
         }
 

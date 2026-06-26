@@ -111,6 +111,8 @@ case "$1" in
             exit 1
         fi
         ensure_tremo_loader_patched
+        echo "Building firmware before flash…"
+        make -C "$PROJECT_DIR" -j"$(nproc)"
         flash_firmware "$port"
         ;;
     monitor)

@@ -306,10 +306,13 @@ A telemetria usa **LoRa P2P cru** (sem LoRaWAN/join), wire-compatível com o gat
 [`contracts/telemetry-lora.md`](./contracts/telemetry-lora.md).
 
 - **FR-017**: O sistema MUST transmitir telemetria contendo `product_id`
-  (provisório `4`), presença de rede (AC presente/ausente), porcentagem da bateria
-  (0–100 %) e estado da carga das lâmpadas (ligado/desligado).
+  (provisório `4`), presença de rede, porcentagem da bateria (0–100 %), estado da
+  carga das lâmpadas, **estado dos três LEDs indicadores** (`led_status`,
+  `led_battery`, `led_load`), **modo bateria** (`mode_battery`) e **rail +12V
+  codificado** (`mains_rail`), conforme [`contracts/telemetry-lora.md`](./contracts/telemetry-lora.md) v1.1.
 - **FR-018**: O sistema MUST retransmitir telemetria quando o modo operacional,
-  a faixa de bateria, o estado da carga ou a presença de rede mudar.
+  a faixa de bateria, o estado da carga, a presença de rede, **qualquer LED
+  indicador** ou **`mains_rail`** (variação ≥ 2 unidades, ~32 mV) mudar.
 - **FR-019**: O sistema MUST transmitir telemetria periódica em intervalo máximo
   de 15 minutos durante operação normal (heartbeat).
 - **FR-020**: Comandos remotos via rádio MUST NOT alterar o comportamento do
@@ -383,9 +386,9 @@ A telemetria usa **LoRa P2P cru** (sem LoRaWAN/join), wire-compatível com o gat
   (> 5.8V e < 6.7V), `Low` (≤ 5.8V e > 5.4V), `Critical` (≤ 5.4V), `Absent`
   (pack desconectado — leitura fora da faixa válida de bateria 6V instalada).
 - **LoadState**: estado das lâmpadas principais — `On` ou `Off`.
-- **TelemetrySnapshot**: instantâneo enviado por uplink — `product_id`, AC presente,
-  porcentagem da bateria (0–100 %), estado da carga, **panic_active** (bit2). Codificado em 3 bytes de payload
-  conforme `contracts/telemetry-lora.md`.
+- **TelemetrySnapshot**: instantâneo uplink — `product_id`, flags (mains, load,
+  panic, LEDs, mode_battery), `battery_pct`, `mains_rail`. Payload **4 bytes**
+  conforme `contracts/telemetry-lora.md` v1.1.
 - **PanicState**: `Idle`, `Active`, `Cooldown` — alerta de pânico latched para LoRa.
 
 ## Success Criteria *(mandatory)*

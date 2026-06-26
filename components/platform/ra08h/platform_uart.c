@@ -72,18 +72,26 @@ void platform_uart_write(const char *dados, size_t tamanho)
         return;
     }
 
-    if (tamanho > UART_WRITE_MAX_BYTES) {
-        tamanho = UART_WRITE_MAX_BYTES;
-    }
-
 #ifdef DP_LUMEN_PLATFORM_STUB
     fwrite(dados, 1, tamanho, stdout);
     fflush(stdout);
 #else
-    for (size_t i = 0; i < tamanho; i++) {
-        if (!uart_try_send_byte((uint8_t)dados[i])) {
-            break;
+    size_t offset = 0;
+
+    while (offset < tamanho) {
+        size_t chunk = tamanho - offset;
+
+        if (chunk > UART_WRITE_MAX_BYTES) {
+            chunk = UART_WRITE_MAX_BYTES;
         }
+
+        for (size_t i = 0; i < chunk; i++) {
+            if (!uart_try_send_byte((uint8_t)dados[offset + i])) {
+                return;
+            }
+        }
+
+        offset += chunk;
     }
 #endif
 }

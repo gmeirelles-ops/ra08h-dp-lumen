@@ -89,20 +89,28 @@ Flash only when explicitly authorized (requires user approval per AGENTS.md).
 1. Run QS-03 while capturing serial.
 2. **Expect**: line with `mode=battery mains=0` on transition.
 
-### QS-09 — LoRa P2P uplink reception (FR-017, FR-018, SC-005)
+### QS-09 — LoRa P2P uplink reception (FR-017, FR-018, SC-005) — payload v1.1
 
-1. Power the `ra08h-dp-comm` gateway; capture its host UART output.
-2. Boot dp-lumen with mains present, VBAT 6.8 V.
-3. **Expect**: gateway prints a frame whose decoded payload (after un-`crypt` +
-   checksum OK) is `product_id=4`, AC present (status bit0=1), `battery_pct ≈ 100`,
-   load bit reflecting lamp state.
-4. Remove mains → lamps auto-on (QS-03).
-5. **Expect**: within ≤ 60 s, gateway prints a new frame with AC absent (bit0=0),
-   load bit set, `battery_pct` per VBAT.
-6. Leave state unchanged for > 15 min.
-7. **Expect**: a heartbeat frame arrives (FR-019).
-8. Lower VBAT to critical (QS-07).
-9. **Expect**: telemetry continues with `battery_pct=0`, load bit cleared.
+1. Gateway `ra08h-dp-comm` powered; stock `app.c` relay is sufficient (no flash required
+   for v1.1). See [gateway-decode-v11.md](./contracts/gateway-decode-v11.md).
+2. Capture gateway UART; decode with `python3 scripts/decode-gateway-line.py --serial PORT`
+   or paste lines into `decode-gateway-line.py '…'`.
+3. Boot dp-lumen with mains present, VBAT ~6.8 V, status + charged LEDs on.
+4. **Expect** decoded payload: `product_id=4`, `mains_present=1`, `battery_pct≈100`,
+   `led_status=1`, `led_load=1`, `mains_rail` decodes to `mains_mv` within ±10 % of
+   UART `mains_mv` (compare multimeter on +12V rail).
+5. Remove mains → lamps auto-on (QS-03).
+6. **Expect** within ≤ 60 s: `mains_present=0`, `mode_battery=1`, `load_on=1`,
+   `mains_rail=0`, LEDs per state machine.
+7. Heartbeat ≥ 15 min unchanged (FR-019).
+8. Critical VBAT (QS-07): `battery_pct=0`, `load_on=0`, `led_battery` per band.
+
+**Host pre-check**:
+
+```bash
+bash scripts/run-host-tests.sh
+python3 scripts/decode-gateway-line.py --self-test
+```
 
 ### QS-10 — Panic long-press (FR-022, SC-007, SC-008)
 

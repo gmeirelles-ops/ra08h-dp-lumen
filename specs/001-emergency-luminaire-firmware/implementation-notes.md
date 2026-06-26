@@ -160,7 +160,7 @@ Fill `Result` and `Date` after each bench run. Domain/stub column from host test
 | QS-06 | Charged LED (`led=101`) | `test_luminaire_sm` | VBAT ≥6.7 V | pending | |
 | QS-07 | Critical band forces load OFF | `test_luminaire_sm` | VBAT ≤5.4 V | pending | |
 | QS-08 | UART format per contract | `uart_diag.c` | Serial capture | pending | |
-| QS-09 | LoRa gateway reception | `test_telemetry_codec` | Gateway + RF | pending | |
+| QS-09 | LoRa gateway v1.1 (LEDs + mains_rail) | `test_telemetry_codec` | Gateway + RF | pending | See gateway-decode-v11.md | |
 | QS-15 | GPIO polarity LEDs/lamp | — | Visual | pending | |
 | QS-16 | ADC vs multimeter | — | Compare mV | pending | |
 | QS-19 | 30 s no UART freeze | `loop_diag` stall | Monitor 70 s+ | pending | |
@@ -171,6 +171,22 @@ gap >2 s; optional `reason=stall` must not appear.
 
 **QS-20 pass criteria**: within 2 s of AC removal: `mode=battery`, `mains=0`, `led` digit 0 = 0,
 lamps ON (unless test held at transition).
+
+### QS-09 bench procedure (payload v1.1)
+
+**Prerequisites**: dp-lumen flashed with Phase 15 firmware; gateway updated per
+[`gateway-decode-v11.md`](./contracts/gateway-decode-v11.md) (`PAYLOAD_LEN=4`, 5-byte frames).
+
+| Step | Setup | Expected gateway decode | Host golden (`test_telemetry_codec`) |
+|---|---|---|---|
+| 1 | Mains on, VBAT ~6.7 V, status + charged LEDs | `id=4`, `mains=1`, `pct≈100`, `led_status=1`, `led_load=1`, `mode_battery=0` | `flags=0x29`, `rail=187` @ 11.0 V mains_mv |
+| 2 | Remove mains (QS-03) | `mains=0`, `mode_battery=1`, `load_on=1`, `rail=0` | `flags=0x50` (battery + mode), `pct≈26` @ 5.75 V |
+| 3 | Critical VBAT (QS-07) | `pct=0`, `load_on=0` | `flags=0x09`, `rail=149` @ 10.384 V mains |
+
+Compare gateway `mains_mv` decode with UART `mains_mv=` within ±10 %. On-air frame
+length **5 bytes** after gateway `crypt` inverse (checksum + 4 payload bytes).
+
+**Stub pre-check** (no RF): `bash scripts/run-host-tests.sh` — `test_telemetry_codec: OK`.
 
 ### Bench capture 2026-06-25 (monitor terminal, pre–Phase-14 re-flash)
 
