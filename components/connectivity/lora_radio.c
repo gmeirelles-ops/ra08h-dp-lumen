@@ -1,11 +1,15 @@
 #include "lora_radio.h"
 
+#define LORA_TX_TAM_MAX             16
+#define LORA_TX_WATCHDOG_OCUPADO_MS 3000
+
 #ifndef DP_LUMEN_PLATFORM_STUB
 
 #include <string.h>
 
 #include "lora_config.h"
 #include "platform_tick.h"
+#include "platform_watchdog.h"
 #include "timer.h"
 #include "radio.h"
 #include "rtc-board.h"
@@ -21,9 +25,6 @@
 #define LORA_PAYLOAD_TAMANHO_FIXO  false
 #define LORA_INVERSAO_IQ           false
 #define LORA_TIMEOUT_TX_MS         3000
-
-#define LORA_TX_TAM_MAX 16
-#define LORA_TX_WATCHDOG_OCUPADO_MS 3000
 
 static RadioEvents_t s_eventos_radio;
 static volatile bool s_ocupado;
@@ -105,14 +106,18 @@ bool lora_radio_send(const uint8_t *frame, size_t tamanho)
     memcpy(s_buf_tx, frame, tamanho);
     s_ocupado = true;
     s_inicio_tx_ms = platform_millis();
+    platform_watchdog_feed();
     Radio.Send(s_buf_tx, (uint8_t)tamanho);
+    platform_watchdog_feed();
     return true;
 }
 
 void lora_radio_process(void)
 {
+    platform_watchdog_feed();
     Radio.IrqProcess();
     radio_lora_watchdog();
+    platform_watchdog_feed();
 }
 
 bool lora_radio_busy(void)
@@ -123,14 +128,21 @@ bool lora_radio_busy(void)
 
 #else
 
+#include "platform_tick.h"
+
 void lora_radio_init(void)
 {
 }
+
+static bool s_stub_ocupado;
+static uint32_t s_stub_inicio_tx_ms;
 
 bool lora_radio_send(const uint8_t *frame, size_t tamanho)
 {
     (void)frame;
     (void)tamanho;
+    s_stub_ocupado = true;
+    s_stub_inicio_tx_ms = platform_millis();
     return true;
 }
 
@@ -140,7 +152,17 @@ void lora_radio_process(void)
 
 bool lora_radio_busy(void)
 {
-    return false;
+    if (!s_stub_ocupado) {
+        return false;
+    }
+
+    if ((platform_millis() - s_stub_inicio_tx_ms) >= LORA_TX_WATCHDOG_OCUPADO_MS) {
+        s_stub_ocupado = false;
+        s_stub_inicio_tx_ms = 0;
+        return false;
+    }
+
+    return true;
 }
 
 #endif

@@ -17,6 +17,10 @@
 static float s_adc_ganho = 1.0f;
 static float s_adc_dco;
 
+#define ADC_GAIN_MIN 0.1f
+#define ADC_GAIN_MAX 10.0f
+#define ADC_PIN_V_MAX  1.2f
+
 static adc_sample_chan_t pino_para_canal_adc(board_gpio_pin_t pino)
 {
     if (pino == BOARD_GPIO_ADC_MAINS) {
@@ -95,6 +99,11 @@ void platform_adc_init(void)
 {
     adc_get_calibration_value(false, &s_adc_ganho, &s_adc_dco);
 
+    if (s_adc_ganho < ADC_GAIN_MIN || s_adc_ganho > ADC_GAIN_MAX) {
+        s_adc_ganho = 1.0f;
+        s_adc_dco = 0.0f;
+    }
+
     adc_init();
     adc_config_clock_division(20);
     adc_config_conv_mode(ADC_CONV_MODE_SINGLE);
@@ -116,6 +125,9 @@ uint32_t platform_adc_counts_to_input_mv(uint16_t contagens)
     if (pin_v < 0.0f) {
         pin_v = 0.0f;
     }
+    if (pin_v > ADC_PIN_V_MAX) {
+        pin_v = ADC_PIN_V_MAX;
+    }
 
     return (uint32_t)(pin_v * 1000.0f);
 }
@@ -131,6 +143,9 @@ uint16_t platform_adc_read(board_gpio_pin_t pino)
     uint32_t timeout = 1000000U;
     while (!adc_get_interrupt_status(ADC_ISR_EOC) && timeout > 0U) {
         timeout--;
+        if ((timeout & 0x3FFFu) == 0) {
+            platform_watchdog_feed();
+        }
     }
 
     uint16_t valor = 0;

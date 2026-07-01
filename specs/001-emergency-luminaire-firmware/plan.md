@@ -47,7 +47,7 @@ citar nomes em inglês.
 the SDK (`lora/system`, `lora/system/crypto`, `lora/radio/sx126x`, `lora/driver`)
 for P3 P2P uplink
 
-**Storage**: N/A (no NVS in this phase)
+**Storage**: Flash page `0x0801F000` — `battery_health_store` schema `BHS1` (Phase 18)
 
 **Testing**: Pure-C unit tests for domain (`faixa_bateria`, `politica_botao`,
 `sm_luminaria`) and `protocol/codec_telemetria` + bench validation per
@@ -300,6 +300,99 @@ Implemented in `/speckit-implement`:
 - [main/main.c](../../main/main.c): power edge + test held level wiring.
 - [tests/unit/test_sm_luminaria.c](../../tests/unit/test_sm_luminaria.c): QS-02 momentary,
   QS-06 charged in battery mode, mains return clears load.
+
+## Phase 16 — Phantom VBAT / QS-13 calibration (2026-06-25)
+
+**Trigger**: Open J3 reads ~6 V (phantom) → false `normal`/`charged`; FR-029/FR-030.
+
+**Design** ([research.md](./research.md) §19):
+
+- `battery_band_classify()` with `mains_present`; coupled window 6000–7200 mV → `absent`.
+- `battery_pct_classify()` returns 0 for coupled absent.
+- Bench matrix in `implementation-notes.md`; refine constants after QS-13/QS-16.
+
+**Backlog I-18**: Phantom VBAT calibration — coupled absent thresholds; hardware presence
+(J3) deferred to PCB revision.
+
+**Backlog I-19 / I-20**: See [`hardware-battery-presence.md`](./hardware-battery-presence.md) —
+charge shunt (v0.0.2), QS-21 sag bench — **deferred** (no near-term PCB revision).
+
+**Code targets**:
+
+- [components/domain/battery_band.c](../../components/domain/battery_band.c)
+- [components/domain/luminaire_sm.c](../../components/domain/luminaire_sm.c)
+- [components/domain/telemetry.c](../../components/domain/telemetry.c)
+- [tests/unit/test_battery_band.c](../../tests/unit/test_battery_band.c)
+- [tests/unit/test_luminaire_sm.c](../../tests/unit/test_luminaire_sm.c)
+
+## Phase 17 — Post-power stability / IWDG + boot grace (2026-06-25)
+
+**Trigger**: `reset_reason=iwdg` after power-on; brief lamp flash then reboot loop.
+
+**Design** ([research.md](./research.md) §21):
+
+- **D1**: Defer `platform_watchdog_init()` until before main loop; feed WDT during init.
+- **D2**: `LUMINAIRE_BOOT_GRACE_TICKS` (100) — `SPOTLIGHT` OFF 5 s post-reset; FR-012c.
+- **D4**: `platform_adc_read()` feeds WDT during EOC busy-wait.
+
+**Deferred**: QS-21, I-19, I-20 (hardware sag/shunt) — firmware-only stability slice.
+
+**Code targets**:
+
+- [main/main.c](../../main/main.c) — WDT init timing + feed points
+- [components/platform/ra08h/platform_watchdog.c](../../components/platform/ra08h/platform_watchdog.c)
+- [components/platform/ra08h/platform_init.c](../../components/platform/ra08h/platform_init.c)
+- [components/domain/luminaire_sm.c](../../components/domain/luminaire_sm.c)
+- [tests/unit/test_luminaire_sm.c](../../tests/unit/test_luminaire_sm.c)
+
+**Bench**: QS-22 — 5 min post-power, tabulate `reset_reason` / `load` / `stage` / `vbat_mv`.
+
+## Phase 18 — Battery health via discharge time (2026-06-25)
+
+**Trigger**: Cannot assess pack health on AC (phantom VBAT); fleet needs SOH from real discharge.
+
+**Design** ([research.md](./research.md) §22):
+
+- Passive discharge sessions (`mode=battery` + `load=on`)
+- Metrics: `t_to_low_sec`, `slope_mv_per_min`, `soh_pct` vs baseline
+- Flash store `0x0801F000`, schema `BHS1` v1
+- LoRa: byte 3 = `soh_pct` in battery mode; bit 7 = session-end uplink
+
+**Code targets**:
+
+- [components/domain/battery_discharge_health.c](../../components/domain/battery_discharge_health.c)
+- [components/storage/battery_health_store.c](../../components/storage/battery_health_store.c)
+- [components/platform/ra08h/platform_flash_store.c](../../components/platform/ra08h/platform_flash_store.c)
+- [main/main.c](../../main/main.c)
+- [tests/unit/test_battery_discharge_health.c](../../tests/unit/test_battery_discharge_health.c)
+
+**Bench**: QS-24 — controlled discharge, validate `health`/`soh`/`t_low`.
+
+## Phase 19 — Operational reliability / memory / zero reset (2026-06-25)
+
+**Trigger**: `reset_reason=iwdg` at first LoRa TX (~60 s post-boot); user requires soak
+stability and memory budget without unplanned resets.
+
+**Design** ([research.md](./research.md) §23):
+
+- **D1**: `LORA_IRQHandler` + `RTC_IRQHandler` in `tremo_it.c` (FR-050).
+- **D2**: Fork `sx1262-board.c` — bounded BUSY/SPI + WDT feed (FR-051).
+- **D3**: IWDG reload `0xFFF` (~32 s); feed matrix in loop/flash/lora/adc (FR-049, FR-052).
+- **D4**: Build profiles `release` (default) vs `bench` (FR-053).
+- **D5**: `HardFault_Handler` → diagnostic reset; `platform_watchdog_feed` bounded (FR-055).
+- **D6**: CI size gate `text ≤ 30 KB`, `bss ≤ 5 KB` (SC-015).
+
+**Code targets**:
+
+- [sdk/ra08h-dp-lumen/src/tremo_it.c](../../sdk/ra08h-dp-lumen/src/tremo_it.c)
+- [components/connectivity/sx1262-board.c](../../components/connectivity/sx1262-board.c)
+- [components/connectivity/lora_radio.c](../../components/connectivity/lora_radio.c)
+- [components/platform/ra08h/platform_watchdog.c](../../components/platform/ra08h/platform_watchdog.c)
+- [components/diag/diag_config.h](../../components/diag/diag_config.h)
+- [sdk/ra08h-dp-lumen/Makefile](../../sdk/ra08h-dp-lumen/Makefile)
+- [scripts/check-firmware-size.sh](../../scripts/check-firmware-size.sh)
+
+**Bench**: QS-25 (30 min soak × 3), QS-26 (size gate).
 
 ## Complexity Tracking
 

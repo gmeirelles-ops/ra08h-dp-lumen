@@ -16,6 +16,9 @@
 #define TELEMETRY_MAINS_RAIL_BASE_MV  8000u
 #define TELEMETRY_MAINS_RAIL_STEP_MV  16u
 
+#define TELEMETRY_VBAT_ENCODED_BASE_MV  3800u
+#define TELEMETRY_VBAT_ENCODED_STEP_MV  8u
+
 typedef struct {
     uint8_t product_id;
     bool mains_present;
@@ -27,6 +30,8 @@ typedef struct {
     bool mode_battery;
     uint8_t battery_pct;
     uint8_t mains_rail;
+    uint8_t vbat_encoded;
+    bool discharge_session_end;
 } telemetry_snapshot_t;
 
 typedef struct {
@@ -43,7 +48,8 @@ typedef struct {
 void telemetry_snapshot_build(telemetry_snapshot_t *snapshot,
                               const luminaire_state_t *state,
                               uint32_t battery_mv,
-                              uint32_t mains_mv);
+                              uint32_t mains_mv,
+                              bool discharge_session_end);
 
 telemetry_trigger_t telemetry_trigger_from_state(const luminaire_state_t *state,
                                                  uint32_t mains_mv);

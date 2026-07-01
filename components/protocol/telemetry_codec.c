@@ -18,6 +18,21 @@ uint8_t telemetry_encode_mains_rail(uint32_t mains_mv, bool mains_present)
     return (uint8_t)encoded;
 }
 
+uint8_t telemetry_encode_vbat_encoded(uint32_t battery_mv)
+{
+    if (battery_mv < TELEMETRY_VBAT_ENCODED_BASE_MV) {
+        return 0;
+    }
+
+    uint32_t encoded =
+        (battery_mv - TELEMETRY_VBAT_ENCODED_BASE_MV) / TELEMETRY_VBAT_ENCODED_STEP_MV;
+    if (encoded > 255u) {
+        encoded = 255u;
+    }
+
+    return (uint8_t)encoded;
+}
+
 uint8_t checksum_calc(const uint8_t *dados, uint8_t tamanho)
 {
     uint8_t soma = 0;
@@ -75,6 +90,9 @@ static uint8_t snapshot_status_flags(const telemetry_snapshot_t *snapshot)
     if (snapshot->mode_battery) {
         flags |= TELEMETRY_FLAG_MODE_BATTERY;
     }
+    if (snapshot->discharge_session_end) {
+        flags |= TELEMETRY_FLAG_DISCHARGE_SESSION_END;
+    }
 
     return flags;
 }
@@ -90,7 +108,11 @@ size_t telemetry_encode(const telemetry_snapshot_t *snapshot,
     payload[0] = snapshot->product_id;
     payload[1] = snapshot_status_flags(snapshot);
     payload[2] = snapshot->battery_pct;
-    payload[3] = snapshot->mains_rail;
+    if (snapshot->mode_battery) {
+        payload[3] = snapshot->vbat_encoded;
+    } else {
+        payload[3] = snapshot->mains_rail;
+    }
 
     out[0] = checksum_calc(payload, TELEMETRY_PAYLOAD_SIZE);
     out[1] = payload[0];

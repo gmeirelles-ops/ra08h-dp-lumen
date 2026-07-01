@@ -1,14 +1,13 @@
 <!--
 Sync Impact Report
-- Version change: 2.3.0 → 2.4.0
+- Version change: 2.4.0 → 2.5.0
 - Modified principles:
   - II. Emergency Luminaire Safety & Mode Separation:
-    - Restored **battery-emergency** operating mode (reverts AC-only v2.3.0)
-    - Auto-on on grid loss; `btn.power` toggle in battery mode
-    - Indicator LEDs (`led.battery`, `led.load`) active in both modes
+    - Critical band threshold: VBAT ≤ 5.4 V → **≤ 3.8 V** (spec 003)
+    - Band voltage table delegated to specs/003-battery-band-thresholds
 - Added principles: none
-- Removed sections: AC-only / AcIdle safe-idle rules
-- Downstream: Phase 12 implement restores BatteryEmergency in luminaire_sm
+- Removed sections: none
+- Downstream: battery_band.h, telemetry v1.4, constitution reference
 -->
 
 # dp-lumen Constitution
@@ -70,14 +69,18 @@ modes based on mains detection (`ADC_IN0` / +12V rail on IO11).
 - `btn.test` MUST be ignored.
 - Battery voltage MUST continue to be sampled for indicators and telemetry.
 
-**Indicator LEDs** (from `ADC_IN1` / VBAT in **both** modes):
+**Indicator LEDs** (from `ADC_IN1` / VBAT):
 
 - `led.battery` MUST be ON when battery state-of-charge is below **10%**
-  (derived from VBAT; exact voltage thresholds calibrated in spec).
-- `led.load` MUST be ON when battery is considered **charged** (threshold
+  (derived from VBAT; exact voltage thresholds calibrated in spec) — **both modes**.
+- `led.load` in **AC-active**: ON while battery is not yet **charged** (charging
+  proxy from VBAT band); OFF when charged.
+- `led.load` in **battery-emergency**: ON when battery is **charged** (threshold
   calibrated in spec).
 
-When battery is in the **critical** band (VBAT ≤ 5.4 V), `SPOTLIGHT.EN` MUST
+When battery is in the **critical** band (VBAT ≤ **3.8 V**; see
+`specs/003-battery-band-thresholds/contracts/battery-band-thresholds.md`),
+`SPOTLIGHT.EN` MUST
 remain OFF except during an active momentary `btn.test` with grid present.
 `btn.power` MUST NOT turn the load ON in critical band.
 
@@ -171,4 +174,4 @@ Versioning policy:
 - **MINOR**: new principle or materially expanded product guidance.
 - **PATCH**: clarifications, wording, non-semantic refinements.
 
-**Version**: 2.4.0 | **Ratified**: 2026-06-24 | **Last Amended**: 2026-06-25
+**Version**: 2.5.0 | **Ratified**: 2026-06-24 | **Last Amended**: 2026-06-30

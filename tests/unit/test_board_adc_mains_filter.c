@@ -28,6 +28,18 @@ int main(void)
     platform_tick_init();
     board_adc_init();
 
+    board_adc_stub_set_mains_mv(12000);
+    board_adc_boot_warmup(&adc);
+    ASSERT(adc.mains_present == true);
+    ASSERT(adc.mains_mv >= BOARD_ADC_MAINS_ENTRY_MV);
+
+    board_adc_init();
+    board_adc_stub_set_mains_mv(0);
+    board_adc_boot_warmup(&adc);
+    ASSERT(adc.mains_present == false);
+
+    board_adc_init();
+
     sample_mains(&adc, 12000);
     ASSERT(adc.mains_present == true);
 

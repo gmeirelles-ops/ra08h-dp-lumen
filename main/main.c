@@ -1,5 +1,6 @@
 #include "board_adc.h"
 #include "board_gpio.h"
+#include "battery_discharge_monitor.h"
 #include "debounce.h"
 #include "lora_radio.h"
 #include "luminaire_sm.h"
@@ -9,6 +10,7 @@
 #include "platform_watchdog.h"
 #include "telemetry.h"
 #include "telemetry_codec.h"
+#include "battery_profile_log.h"
 #include "uart_diag.h"
 #include "loop_diag.h"
 #include "diag_trace.h"
@@ -25,8 +27,6 @@
 #define TELEMETRY_TICKS_RESCHEDULE_LORA     1200u
 /* Aguarda após apagar lâmpada before de TX LoRa (pico de consumo). */
 #define TELEMETRY_TICKS_AFTER_LOAD_OFF     200u
-/* Tensão mínima em J3 para TX LoRa sem risco de brownout em bancada. */
-#define TELEMETRY_BATTERY_MIN_TX_MV        6200u
 /* Faixa de bateria estável before de contar como mudança (ADC ruidoso). */
 #define TELEMETRY_BAND_STABLE_TICKS      20u
 
@@ -43,8 +43,10 @@ static uint32_t s_ticks_since_load_off;
 static bool s_load_on_prev;
 static battery_band_t s_telemetry_band_candidate;
 static uint32_t s_band_stable_count;
+static battery_discharge_monitor_view_t s_monitor_view;
+static bool s_force_session_uplink;
 
-static bool telemetry_lora_budget_ok(const luminaire_state_t *state, uint32_t battery_mv)
+static bool telemetry_lora_budget_ok(const luminaire_state_t *state)
 {
     if (state == NULL) {
         return false;
@@ -53,9 +55,6 @@ static bool telemetry_lora_budget_ok(const luminaire_state_t *state, uint32_t ba
         return false;
     }
     if (s_ticks_since_load_off < TELEMETRY_TICKS_AFTER_LOAD_OFF) {
-        return false;
-    }
-    if (battery_mv < TELEMETRY_BATTERY_MIN_TX_MV) {
         return false;
     }
     return true;
@@ -110,7 +109,7 @@ static void telemetry_update_load_window(const luminaire_state_t *state)
 }
 
 static void telemetry_service(const luminaire_state_t *state, uint32_t battery_mv,
-                              uint32_t mains_mv)
+                              uint32_t mains_mv, bool force_session_uplink)
 {
     if (lora_radio_busy() || state == NULL) {
         return;
@@ -119,26 +118,47 @@ static void telemetry_service(const luminaire_state_t *state, uint32_t battery_m
     telemetry_trigger_t atual = telemetry_trigger_effective(state, mains_mv);
     bool mudou = telemetry_trigger_changed(&atual, &s_last_trigger);
 
-    if (!mudou && s_ticks_desde_tx < TELEMETRY_TICKS_HEARTBEAT) {
+    if (!force_session_uplink && !mudou && s_ticks_desde_tx < TELEMETRY_TICKS_HEARTBEAT) {
         return;
     }
 
-    if (!telemetry_lora_budget_ok(state, battery_mv)) {
+    if (!force_session_uplink && !telemetry_lora_budget_ok(state)) {
+        telemetry_reschedule_lora();
+        return;
+    }
+
+    if (force_session_uplink && !telemetry_lora_budget_ok(state)) {
+        s_force_session_uplink = true;
         telemetry_reschedule_lora();
         return;
     }
 
     telemetry_snapshot_t snapshot;
-    telemetry_snapshot_build(&snapshot, state, battery_mv, mains_mv);
+    telemetry_snapshot_build(&snapshot, state, battery_mv, mains_mv,
+                             force_session_uplink);
 
     uint8_t frame[TELEMETRY_FRAME_SIZE];
     size_t tamanho = telemetry_encode(&snapshot, frame, sizeof(frame));
 
-    if (tamanho > 0 && lora_radio_send(frame, tamanho)) {
-        s_last_trigger = atual;
-        s_ticks_desde_tx = 0;
-        telemetry_reschedule_lora();
+    if (tamanho > 0) {
+        platform_watchdog_feed();
+        if (lora_radio_send(frame, tamanho)) {
+            uart_diag_set_lora_tx_fail(false);
+            s_last_trigger = atual;
+            s_ticks_desde_tx = 0;
+            s_force_session_uplink = false;
+            telemetry_reschedule_lora();
+        } else {
+            uart_diag_set_lora_tx_fail(true);
+            if (force_session_uplink) {
+                s_force_session_uplink = true;
+            }
+            telemetry_reschedule_lora();
+        }
     } else {
+        if (force_session_uplink) {
+            s_force_session_uplink = true;
+        }
         telemetry_reschedule_lora();
     }
 }
@@ -151,37 +171,27 @@ int main(void)
 
     platform_init();
     platform_tick_init();
-    platform_watchdog_init();
-    
 
     board_gpio_init();
-    
 
     board_adc_init();
-    
 
     uart_diag_init();
+    battery_profile_log_init();
     diag_trace_init();
-    
 
     loop_diag_init();
-   
 
     lora_radio_init();
-   
+    platform_watchdog_feed();
 
     debounce_init(&s_deb_power);
     debounce_set_ticks(&s_deb_power, DEBOUNCE_TICKS_POWER);
-    
 
     debounce_init(&s_deb_test);
-    
 
-    for (int i = 0; i < 5; i++) {
-        board_adc_sample(&adc);
-        platform_tick_wait();
-    }
-   
+    board_adc_boot_warmup(&adc);
+    platform_watchdog_feed();
 
     raw_pwr = board_gpio_read_btn_power();
     raw_tst = board_gpio_read_btn_test();
@@ -189,15 +199,19 @@ int main(void)
 
     luminaire_sm_init(&s_state, adc.mains_present, adc.battery_mv);
 
+    battery_discharge_monitor_init();
+    s_monitor_view = *battery_discharge_monitor_current_view();
 
     luminaire_sm_apply_outputs(&s_state);
+    platform_watchdog_feed();
     diag_trace_outputs(s_state.load == LOAD_STATE_ON,
                          s_state.led_status,
                          s_state.led_battery,
                          s_state.led_load);
     
 
-    uart_diag_poll(&s_state, DIAG_BTN_NONE, adc.mains_sense_mv, adc.battery_mv);
+    uart_diag_poll(&s_state, DIAG_BTN_NONE, adc.mains_sense_mv, adc.battery_mv,
+                   &s_monitor_view);
     
 
     s_last_trigger = telemetry_trigger_from_state(&s_state, adc.mains_mv);
@@ -209,9 +223,11 @@ int main(void)
     s_load_on_prev = (s_state.load == LOAD_STATE_ON);
     s_telemetry_band_candidate = s_state.battery;
     s_band_stable_count = TELEMETRY_BAND_STABLE_TICKS;
-   
+
+    platform_watchdog_init();
 
     while (1) {
+        platform_watchdog_feed();
         loop_diag_mark(LOOP_STAGE_WAIT);
         platform_tick_wait();
         loop_diag_check_stall();
@@ -256,11 +272,31 @@ int main(void)
                              s_state.led_battery,
                              s_state.led_load);
 
+        {
+            battery_discharge_monitor_view_t tick_view;
+            if (battery_discharge_monitor_tick(
+                    s_state.mode == OPERATING_MODE_BATTERY_EMERGENCY,
+                    s_state.load == LOAD_STATE_ON,
+                    luminaire_sm_boot_grace_active(),
+                    s_state.battery,
+                    adc.battery_mv,
+                    &tick_view)) {
+                if (tick_view.session_ended && tick_view.last_session.valid) {
+                    s_force_session_uplink = true;
+                }
+                s_monitor_view = tick_view;
+            } else {
+                s_monitor_view = *battery_discharge_monitor_current_view();
+            }
+        }
+
         telemetry_update_band_stability(&s_state);
         telemetry_update_load_window(&s_state);
 
         loop_diag_mark(LOOP_STAGE_UART);
-        uart_diag_poll(&s_state, diag_btn, adc.mains_sense_mv, adc.battery_mv);
+        uart_diag_poll(&s_state, diag_btn, adc.mains_sense_mv, adc.battery_mv,
+                       &s_monitor_view);
+        battery_profile_log_tick(&s_state, &adc, &s_monitor_view);
 
         if (s_ticks_desde_tx < TELEMETRY_TICKS_HEARTBEAT) {
             s_ticks_desde_tx++;
@@ -274,7 +310,7 @@ int main(void)
             s_ticks_suppress_telemetry--;
         } else {
             loop_diag_mark(LOOP_STAGE_TELEM_PRE);
-            telemetry_service(&s_state, adc.battery_mv, adc.mains_mv);
+            telemetry_service(&s_state, adc.battery_mv, adc.mains_mv, s_force_session_uplink);
             loop_diag_mark(LOOP_STAGE_TELEM_POST);
         }
 

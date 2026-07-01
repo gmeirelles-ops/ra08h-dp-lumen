@@ -1,6 +1,11 @@
 
 #include "tremo_it.h"
 
+#include "tremo_system.h"
+
+extern void RadioOnDioIrq(void);
+extern void RtcOnIrq(void);
+
 /**
  * @brief  This function handles NMI exception.
  * @param  None
@@ -17,9 +22,8 @@ void NMI_Handler(void)
  */
 void HardFault_Handler(void)
 {
-
-    /* Go to infinite loop when Hard Fault exception occurs */
-    while (1) { }
+    /* Avoid masking fault as iwdg via infinite hang (FR-055 / Phase 19 D6). */
+    system_reset();
 }
 
 /**
@@ -106,3 +110,15 @@ void PWR_IRQHandler()
 /*void PPP_IRQHandler(void)
 {
 }*/
+
+/* FR-050: LoRa TX/RX IRQ — required for non-blocking telemetry (Phase 19). */
+void LORA_IRQHandler(void)
+{
+    RadioOnDioIrq();
+}
+
+/* FR-050: RTC timer for LoRa TX timeout callbacks. */
+void RTC_IRQHandler(void)
+{
+    RtcOnIrq();
+}

@@ -14,6 +14,10 @@
 #define BOARD_ADC_MAINS_STABLE_MS   1000
 #define BOARD_ADC_TICK_MS           50
 #define BOARD_ADC_MIN_VALID_MV     500
+#define BOARD_ADC_BATTERY_VALID_MIN_MV 3500
+#define BOARD_ADC_BATTERY_VALID_MAX_MV 9000
+
+bool board_adc_battery_mv_valid(uint32_t battery_mv);
 
 typedef struct {
     uint32_t battery_mv;
@@ -24,6 +28,9 @@ typedef struct {
 } board_adc_readings_t;
 
 void board_adc_init(void);
+
+/* Poll mains filter until stable (boot only). Avoids false battery mode when AC is on. */
+void board_adc_boot_warmup(board_adc_readings_t *out);
 
 void board_adc_sample(board_adc_readings_t *out);
 

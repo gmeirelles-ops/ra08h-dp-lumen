@@ -82,6 +82,17 @@
 - `SPOTLIGHT.EN` (IO14) verified independent of indicator LEDs in firmware; hardware
   `SPOTLIGHT.GND` coupling is bench-only (research §9 GPIO validation).
 
+**Iteration 6** (2026-06-25): Phase 19 operational reliability (US7) — all items pass.
+
+- US7 covers 30 min soak without unplanned reset, LoRa TX after boot suppress, and
+  supervisory loop liveness during radio operations.
+- FR-049–FR-055 added (IWDG policy, IRQ vectors, bounded waits, flash feeds, build
+  profiles, LoRa TX timeout, reset_reason logging).
+- SC-014–SC-016 measurable via QS-25/QS-26 without leaking implementation into
+  success criteria body beyond FR cross-refs.
+- Phase 19 defers US4 panic, PCB shunt/sag (I-19/I-20), and formal “zero bugs” —
+  replaced by QS matrix + host tests + soak gate.
+
 ## Notes
 
 - Ready for hardware re-validation: QS-17 after re-flash with calibrated thresholds.

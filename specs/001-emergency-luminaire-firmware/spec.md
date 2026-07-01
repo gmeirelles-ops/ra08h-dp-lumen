@@ -170,8 +170,8 @@ carregada; comparar tensões UART com multímetro.
 **Acceptance Scenarios**:
 
 1. **Given** AC nominal em J1 e bateria carregada em J3, **When** boot ou reset,
-   **Then** em até 1 s o dispositivo reporta modo rede, rede presente, e o
-   indicador de rede acende; lâmpadas permanecem desligadas por padrão.
+   **Then** em até 1 s o dispositivo reporta modo rede, rede presente, indicador de
+   rede acende e `led.load` permanece **OFF**; lâmpadas permanecem desligadas por padrão.
 2. **Given** AC em J1 e **sem** bateria em J3, **When** boot estável por ≥ 2 s,
    **Then** a bateria NÃO é classificada como `charged`, `led.load` permanece
    OFF e o dispositivo não entra em emergência de bateria apenas por leitura
@@ -191,6 +191,34 @@ carregada; comparar tensões UART com multímetro.
    ±10 % de J3, `mains_mv` está dentro de ±10 % do rail +12V (não da tensão AC
    bruta em J1), e `mains=1` com `mode=mains` após estabilização; LEDs e botões
    de teste respondem conforme modo rede.
+
+---
+
+### User Story 7 — Confiabilidade operacional sem reset (Priority: P1.5)
+
+Técnicos de bancada e operadores de frota precisam que o dispositivo opere em rede
+por horas sem reinício espontâneo, transmita telemetria LoRa no heartbeat e mantenha
+GPIO, ADC e UART responsivos durante todo o ciclo de vida em campo.
+
+**Why this priority**: Resets não planejados (`iwdg`, `bor`) invalidam telemetria,
+confundem diagnóstico e podem causar flash de lâmpadas — inaceitável em luminária
+de emergência em operação contínua.
+
+**Independent Test**: AC em J1, `load=off`, monitor serial 30 min; zero linhas
+`DP-LUMEN BOOT` com `reset_reason=iwdg`/`bor`; gateway recebe ≥1 frame após ~60 s.
+
+**Acceptance Scenarios**:
+
+1. **Given** rede presente e operação estável, **When** o dispositivo roda 30 min
+   sem intervenção, **Then** nenhum reset não solicitado ocorre e heartbeat UART
+   continua ≤ 2 s (FR-033).
+2. **Given** janela pós-boot de supressão LoRa expirada (~60 s), **When** primeiro
+   TX de telemetria dispara, **Then** o loop supervisório não trava (`stage=end`
+   continua) e gateway recebe frame válido em 95 % das execuções.
+3. **Given** falha de TX LoRa irrecuperável (> 3 s), **When** timeout do driver
+   expira, **Then** supervisão ADC→GPIO→UART retoma no próximo tick de 50 ms.
+4. **Given** qualquer boot ou reset, **When** primeira linha UART aparece,
+   **Then** `reset_reason` identifica causa (`power_on`, `iwdg`, `bor`, etc.).
 
 ---
 
@@ -245,7 +273,12 @@ carregada; comparar tensões UART com multímetro.
 
 - **FR-005**: `led.status` MUST estar ligado somente quando `AC_DETECT` = 1.
 - **FR-006**: `led.battery` MUST estar ligado quando VBAT ≤ 5.8V (ambos os modos).
-- **FR-007**: `led.load` MUST estar ligado quando VBAT ≥ 6.7V (ambos os modos).
+- **FR-007**: `led.load` em modo rede (`AC_DETECT` = 1): MUST estar ligado quando a
+  bateria **não** está na faixa `charged`, `critical` nem `absent` (proxy de
+  carregamento — firmware não lê corrente de carga). MUST apagar quando VBAT ≥ 6,7 V
+  (faixa `charged`).
+- **FR-007a**: `led.load` em modo bateria (`AC_DETECT` = 0): MUST estar ligado quando
+  VBAT ≥ 6,7 V (faixa `charged`); caso contrário OFF.
 
 **Botões**
 
@@ -261,6 +294,11 @@ carregada; comparar tensões UART com multímetro.
   `SPOTLIGHT.EN` MUST permanecer desligada por padrão.
 - **FR-012b**: Ao entrar em modo bateria (`AC_DETECT` = 0), `SPOTLIGHT` MUST acender
   automaticamente (exceto edge case com `btn.test` pressionado na queda).
+- **FR-012c**: Por **5 s** após cada reset de firmware (`BOOT_GRACE_TICKS` = 100 ciclos
+  de 50 ms), `SPOTLIGHT` MUST permanecer **OFF** independentemente do modo ou de FR-012b.
+  Indicadores (`led.*`) e diagnóstico UART seguem a SM; `btn.test` e `btn.power` MUST NOT
+  acender lâmpadas durante o grace. Após o grace, FR-012b e demais regras de carga aplicam
+  normalmente (US1 auto-on preservado).
 
 **Matriz estrita de LED/botão (fonte de verdade)**
 
@@ -268,7 +306,8 @@ Com `AC_DETECT` = 1 (`mode=ac`):
 
 - `led.status`: ON
 - `led.battery`: ON se bateria baixa; caso contrário OFF
-- `led.load`: ON se bateria carregada; caso contrário OFF
+- `led.load`: ON se bateria **ainda não carregada** (normal ou low); OFF se `charged`,
+  `critical` ou `absent` (proxy de carregamento em andamento)
 - `btn.power`: ignorado
 - `btn.test`: liga `SPOTLIGHT` enquanto pressionado; desliga ao soltar (momentâneo)
 - `SPOTLIGHT`: OFF por padrão (ON apenas durante teste pressionado)
@@ -330,11 +369,15 @@ A telemetria usa **LoRa P2P cru** (sem LoRaWAN/join), wire-compatível com o gat
 - **FR-028**: Com rede elétrica presente dentro da faixa nominal do produto, o
   dispositivo MUST reportar rede presente após filtro de estabilidade, em até
   1 s desde boot ou reset.
-- **FR-029**: Com conector de bateria aberto (sem pack em J3), o dispositivo MUST
-  NOT classificar bateria como `charged` nem acender `led.load` por leitura
-  inválida.
+- **FR-029**: Com conector de bateria aberto (sem pack em J3) **ou** leitura de
+  tensão fantasma/acoplada pelo carregador com rede presente (perfil `absent`
+  acoplado, research §19), o dispositivo MUST NOT classificar bateria como
+  `charged` nem acender `led.load` por leitura inválida.
 - **FR-030**: MUST existir faixa **bateria ausente** (`absent`), distinta de
-  `normal` e `charged`, usada para indicadores e modo operacional seguro.
+  `normal` e `charged`, usada para indicadores e modo operacional seguro. Inclui
+  tensão fora da janela SLA (< 4,5 V ou > 8,5 V) **e**, com `mains=1`, tensão
+  em J3 na janela calibrável `COUPLED_ABSENT` (provisório 6,0–7,2 V em
+  `bateria_mv`) típica de J3 aberto com acoplamento do carregador analógico.
 - **FR-031**: Diagnóstico serial MUST permanecer internamente coerente: campos
   `bateria`, `led` e `carga` derivados da mesma avaliação de estado — sem combinações
   contraditórias (ex.: `bateria=carregada` com terceiro dígito de `led` = 0 enquanto
@@ -369,6 +412,22 @@ A telemetria usa **LoRa P2P cru** (sem LoRaWAN/join), wire-compatível com o gat
 - **FR-039**: MUST NOT haver TX LoRa obrigatório **antes** do primeiro ciclo completo do
   loop de supervisão (boot). Primeira telemetria após init estável no `while (1)`.
 
+**Saúde da bateria por descarga (Phase 18)**
+
+- **FR-043**: Com `mode=battery` e `load=on`, o firmware MUST registrar uma **sessão de
+  descarga** passiva: `vbat_start_mv`, duração, `t_to_low_sec` (até faixa `low`), e
+  `slope_mv_per_min` (janela 5 min). Sessões MUST NOT iniciar durante boot grace (FR-012c)
+  nem com `batt=absent`/`critical` no início.
+- **FR-044**: Ao fim de sessão válida (≥ 10 s sob carga), o firmware MUST calcular `soh_pct`
+  vs `baseline_t_to_low_sec` e classificar `health` ∈ {`unknown`,`good`,`degraded`,`replace`}.
+  A primeira sessão válida com `t_to_low` MUST estabelecer baseline se ausente.
+- **FR-045**: Métricas MUST persistir em flash (página usuário `0x0801F000`, schema `BHS1`
+  v1, ring 8 sessões). Falha de flash MUST NOT bloquear emergência — degradar para `unknown`.
+- **FR-046**: Diagnóstico UART MUST expor `health`, `soh`, `t_low`, `slope` (ver contrato).
+- **FR-047**: Telemetria LoRa: em `mode=battery`, byte 3 MUST carregar `soh_pct` (0–100,
+  255=unknown); em `mode=mains`, byte 3 permanece `mains_rail`. Bit 7 de `status_flags`
+  MUST ser 1 em uplink de fim de sessão de descarga.
+
 **Mains filter and status LED on grid loss**
 
 - **FR-040**: Quando `trilho_mv` (IO11) &lt; `PLACA_ADC_MIN_VALIDO_MV` (500 mV), o filtro
@@ -377,6 +436,28 @@ A telemetria usa **LoRa P2P cru** (sem LoRaWAN/join), wire-compatível com o gat
   próximo `sm_luminaria_aplicar_saidas` (≤ 50 ms após `rede_presente=0`).
 - **FR-042**: Por até 2 s após borda `rede_presente` 1→0, telemetria LoRa MAY ser
   suprimida para evitar brownout; o caminho supervisório ADC→GPIO→UART MUST continuar.
+- **FR-048**: Telemetria LoRa MUST NOT ser suprimida **somente** por faixa `low` ou
+  `critical` de bateria ou por `vbat_mv` abaixo de 6,2 V. O payload MUST refletir
+  `battery_pct` real (incluindo 0 % em `critical`). Supressão permitida apenas com
+  `load=on`, janela pós-boot, borda 1→0 (FR-042) ou `lora_busy`.
+
+**Confiabilidade operacional (Phase 19)**
+
+- **FR-049**: Em operação nominal (`mains=1`, `load=off`, hardware saudável), o
+  firmware MUST NOT reiniciar por IWDG durante soak de **30 min** contínuos.
+- **FR-050**: Vetores de interrupção LoRa (`LORA_IRQHandler` → `RadioOnDioIrq`) e
+  RTC (`RTC_IRQHandler` → `RtcOnIrq`) MUST estar implementados — pré-requisito para
+  TX LoRa não bloqueante (FR-038).
+- **FR-051**: Toda espera ativa em periférico (ADC EOC, SPI LoRa, BUSY SX126x, FIFO
+  UART) MUST ter limite de iterações e alimentar IWDG em spins longos.
+- **FR-052**: Gravação flash de saúde (`0x0801F000`) MUST usar feeds antes/entre/
+  depois de erase/program e MUST NOT bloquear o loop por mais da metade do timeout IWDG.
+- **FR-053**: Perfil **release** (padrão CI/frota): diagnóstico produto (`mode=…`)
+  ativo; perfil **bench** opt-in adiciona heartbeat DBG de estágio de loop.
+- **FR-054**: Em falha irrecuperável de TX LoRa (> 3 s ocupado), o driver MUST
+  liberar estado de TX e permitir próximo ciclo sem travar supervisão.
+- **FR-055**: Logs de boot MUST expor `reset_reason` para distinguir `iwdg`, `bor`,
+  `power_on` e demais causas documentadas.
 
 ### Key Entities
 
@@ -423,13 +504,20 @@ A telemetria usa **LoRa P2P cru** (sem LoRaWAN/join), wire-compatível com o gat
 - **SC-013**: Com monitor serial aberto por ≥ 30 s em operação estável, heartbeat
   UART MUST aparecer pelo menos a cada 2 s (FR-033); ao remover AC de J1, `mode=battery`
   e transição de LEDs MUST ocorrer em até 2 s; `btn.test` MUST responder em ≤ 100 ms (debounce).
+- **SC-014**: Zero resets não solicitados (`iwdg`/`bor`/`wdg`) em **30 min** de soak
+  em AC com monitor serial (mínimo 3 execuções QS-25).
+- **SC-015**: Imagem release: firmware MUST caber em `text ≤ 30 KB` e `bss ≤ 5 KB`
+  (medido em build CI).
+- **SC-016**: Após primeiro TX LoRa pós-boot (~60 s), gateway MUST receber ≥ 1 frame
+  válido em 95 % das execuções QS-25.
 
 ## Assumptions
 
 - Hardware de referência: luminária dp-lumen KiCad rev v0.0.1 com bateria UP645
   SEG (chumbo-ácido 6V 4.5Ah) e duas lâmpadas principais de 6V.
 - Mapeamento lógico para hardware documentado na constituição **v2.4.0**.
-- `led.load` / `led.battery` avaliados em ambos os modos operacionais.
+- `led.load`: modo AC = proxy de carregamento; modo bateria = bateria carregada.
+  `led.battery` em ambos os modos.
 - **Deep sleep removido** (decisão 2026-06-25): não aplicável.
 - Telemetria LoRa incluída; comandos remotos excluídos.
 - **Pânico (US4)**: fora de escopo nesta variante.
@@ -446,7 +534,9 @@ A telemetria usa **LoRa P2P cru** (sem LoRaWAN/join), wire-compatível com o gat
   do módulo RA-08H para programação).
 - Bateria ausente pode aparecer como tensão flutuante **ou** acoplada pelo
   circuito de carga sem pack — a spec exige comportamento seguro; limiares exatos
-  de `absent` são calibrados em bancada (ver `research.md` §9).
+  de `absent` são calibrados em bancada (ver `research.md` §9 e §19). Com rede
+  presente, leituras de `bateria_mv` entre ~6,0 V e ~7,2 V sem pack instalado
+  MUST ser tratadas como `absent` (não como `normal`/`charged`).
 - Divisores ADC 10k/1k em IO8/IO11 conforme constituição; calibração fina é
   tarefa de bancada, não mudança de pinagem.
 - **Validação de bancada (2026-06-25)**: com ADC calibrado, `vbat_mv` ~7.4 V alinha

@@ -6,9 +6,12 @@ PROJECT := $(notdir $(CURDIR))
 
 DP_LUMEN_ROOT := ../..
 
+LORA_DRIVER_SRC := $(filter-out $(TREMO_SDK_PATH)/lora/driver/sx1262-board.c,$(wildcard $(TREMO_SDK_PATH)/lora/driver/*.c))
+
 DP_LUMEN_SRC := \
 	$(DP_LUMEN_ROOT)/main/main.c \
 	$(DP_LUMEN_ROOT)/components/domain/battery_band.c \
+	$(DP_LUMEN_ROOT)/components/domain/battery_discharge_monitor.c \
 	$(DP_LUMEN_ROOT)/components/domain/button_policy.c \
 	$(DP_LUMEN_ROOT)/components/domain/luminaire_sm.c \
 	$(DP_LUMEN_ROOT)/components/domain/telemetry.c \
@@ -23,6 +26,7 @@ DP_LUMEN_SRC := \
 	$(DP_LUMEN_ROOT)/components/platform/ra08h/platform_watchdog.c \
 	$(DP_LUMEN_ROOT)/components/diag/uart_diag.c \
 	$(DP_LUMEN_ROOT)/components/diag/loop_diag.c \
+	$(DP_LUMEN_ROOT)/components/diag/battery_profile_log.c \
 	$(DP_LUMEN_ROOT)/components/diag/diag_trace.c
 
 $(PROJECT)_SOURCE := $(wildcard src/*.c) \
@@ -34,7 +38,8 @@ $(PROJECT)_SOURCE := $(wildcard src/*.c) \
 	$(wildcard $(TREMO_SDK_PATH)/lora/system/*.c) \
 	$(wildcard $(TREMO_SDK_PATH)/lora/system/crypto/*.c) \
 	$(wildcard $(TREMO_SDK_PATH)/lora/radio/sx126x/*.c) \
-	$(wildcard $(TREMO_SDK_PATH)/lora/driver/*.c)
+	$(LORA_DRIVER_SRC) \
+	$(DP_LUMEN_ROOT)/components/connectivity/sx1262-board.c
 
 $(PROJECT)_INC_PATH := inc \
 	$(DP_LUMEN_ROOT)/main \
@@ -55,8 +60,14 @@ $(PROJECT)_INC_PATH := inc \
 	$(TREMO_SDK_PATH)/lora/radio/sx126x/
 
 $(PROJECT)_CFLAGS  := -Wall -Os -ffunction-sections -mfpu=fpv4-sp-d16 -mfloat-abi=softfp -fsingle-precision-constant -std=gnu99 -fno-builtin-printf -fno-builtin-sprintf -fno-builtin-snprintf
-# Monitor UART logs: uncomment in components/diag/diag_config.h (#define DP_LUMEN_MONITOR_LOG)
+# Build profile: release (default) or bench — see components/diag/diag_config.h (FR-053)
+DP_LUMEN_BUILD_PROFILE ?= release
 $(PROJECT)_DEFINES := -DCONFIG_DEBUG_UART=UART0 -DUSE_MODEM_LORA -DREGION_CN470
+ifeq ($(DP_LUMEN_BUILD_PROFILE),bench)
+$(PROJECT)_DEFINES += -DDP_LUMEN_BUILD_BENCH=1
+else
+$(PROJECT)_DEFINES += -DDP_LUMEN_BUILD_RELEASE=1
+endif
 
 $(PROJECT)_LDFLAGS := -Wl,--gc-sections -Wl,--wrap=printf -Wl,--wrap=sprintf -Wl,--wrap=snprintf
 

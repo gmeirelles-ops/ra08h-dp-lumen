@@ -1,7 +1,7 @@
 # Contract: LoRa Telemetry (Active — LoRa P2P uplink)
 
 **Feature**: `001-emergency-luminaire-firmware`  
-**Status**: **ACTIVE (P3)** — payload **v1.1** (4-byte logical payload)  
+**Status**: **ACTIVE (P3)** — payload **v1.2** (4-byte logical payload; v1.1 compatible)  
 **User story**: US3 — Fleet LoRa telemetry  
 **Gateway**: `ra08h-dp-comm` — see [gateway-decode-v11.md](./gateway-decode-v11.md)
 
@@ -23,7 +23,7 @@ with `ra08h-dp-comm`: `checksum_calc` + `crypt` (bitwise NOT). **No downlink** (
 | Preamble | 8 |
 | TX timeout | 3000 ms |
 
-## Application payload v1.1
+## Application payload v1.2
 
 Fixed **4-byte** payload (`PAYLOAD_LEN = 4`):
 
@@ -32,7 +32,7 @@ Fixed **4-byte** payload (`PAYLOAD_LEN = 4`):
 | 0 | `product_id` | Provisional **`4`** (dp-lumen) |
 | 1 | `status_flags` | See bit map below |
 | 2 | `battery_pct` | 0–100 % from VBAT (5.4 V → 0 %, 6.7 V → 100 %) |
-| 3 | `mains_rail` | Encoded +12V sense rail (IO11); `0` when mains absent |
+| 3 | `mains_rail` **or** `battery_soh_pct` | **AC**: encoded +12V rail (IO11). **Battery**: SOH 0–100; `255` = unknown |
 
 ### `status_flags` (byte 1)
 
@@ -43,11 +43,25 @@ Fixed **4-byte** payload (`PAYLOAD_LEN = 4`):
 | 2 | `panic_active` | US4 (reserved; `0` until panic port) |
 | 3 | `led_status` | Blue status LED (IO4) |
 | 4 | `led_battery` | Red low-battery LED (IO5) |
-| 5 | `led_load` | Green charged LED (IO7) |
+| 5 | `led_load` | Green LED (IO7): **charging proxy** on AC (ON until charged); **charged** on battery mode |
 | 6 | `mode_battery` | `1` = battery-emergency mode |
-| 7 | reserved | `0` |
+| 7 | `health_session` | `1` = uplink triggered by discharge session end (FR-047) |
 
-### `mains_rail` encoding
+### Byte 3 dual encoding (v1.2)
+
+```text
+if mode_battery (flag bit 6):
+    byte3 = battery_soh_pct    // 0–100; 255 = unknown
+else:
+    byte3 = mains_rail         // as v1.1
+```
+
+> **Superseded (firmware ≥ 003)**: In battery-emergency mode, byte 3 is now
+> `vbat_encoded` (not SOH); flag bit 7 is `discharge_session_end`. Base **3800 mV**
+> (v1.4) — see [telemetry-lora-v14.md](../../003-battery-band-thresholds/contracts/telemetry-lora-v14.md).
+> v1.3 base 5400 mV: [telemetry-lora-v13.md](../../002-battery-adc-discharge-monitor/contracts/telemetry-lora-v13.md).
+
+### `mains_rail` encoding (AC mode only)
 
 ```text
 mains_rail = clamp( (mains_mv - 8000) / 16, 0, 255 )   when mains_present
@@ -79,7 +93,8 @@ OTA = crypt( [checksum] ++ payload[0..3] )   // 5 bytes total on-air
 1. **On change**: mode, battery band, load, mains, **any LED flag**, or `mains_rail`
    changes by ≥ **2** steps (~32 mV).
 2. **Heartbeat**: every **15 min** (FR-019).
-3. **Panic repeat** (US4): every 30 s while active.
+3. **Discharge session end**: immediate uplink when a valid discharge session completes
+   (`health_session` bit set; byte 3 = `soh_pct` in battery mode).
 4. Failed TX MUST NOT reset MCU or block emergency operation.
 
 ## Legacy `app.c` mapping (reference firmware)

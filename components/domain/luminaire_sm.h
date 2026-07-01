@@ -53,4 +53,7 @@ void luminaire_sm_update(luminaire_state_t *state, const luminaire_inputs_t *inp
 
 void luminaire_sm_apply_outputs(const luminaire_state_t *state);
 
+/* 5 s @ 50 ms tick — proíbe SPOTLIGHT após reset (Phase 17 / FR-012c). */
+bool luminaire_sm_boot_grace_active(void);
+
 #endif

@@ -27,3 +27,10 @@ uint32_t platform_millis(void)
 {
     return s_milissegundos;
 }
+
+#ifdef DP_LUMEN_PLATFORM_STUB
+void platform_tick_stub_advance_ms(uint32_t ms)
+{
+    s_milissegundos += ms;
+}
+#endif

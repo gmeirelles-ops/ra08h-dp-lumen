@@ -23,7 +23,8 @@ static uint8_t encode_mains_rail(uint32_t mains_mv, bool mains_present)
 void telemetry_snapshot_build(telemetry_snapshot_t *snapshot,
                               const luminaire_state_t *state,
                               uint32_t battery_mv,
-                              uint32_t mains_mv)
+                              uint32_t mains_mv,
+                              bool discharge_session_end)
 {
     if (snapshot == NULL || state == NULL) {
         return;
@@ -37,8 +38,19 @@ void telemetry_snapshot_build(telemetry_snapshot_t *snapshot,
     snapshot->led_battery = state->led_battery;
     snapshot->led_load = state->led_load;
     snapshot->mode_battery = (state->mode == OPERATING_MODE_BATTERY_EMERGENCY);
-    snapshot->battery_pct = battery_pct_from_mv(battery_mv);
+    snapshot->battery_pct = battery_pct_classify(battery_mv, snapshot->mains_present);
     snapshot->mains_rail = encode_mains_rail(mains_mv, snapshot->mains_present);
+    if (battery_mv >= TELEMETRY_VBAT_ENCODED_BASE_MV) {
+        uint32_t enc = (battery_mv - TELEMETRY_VBAT_ENCODED_BASE_MV) /
+                       TELEMETRY_VBAT_ENCODED_STEP_MV;
+        if (enc > 255u) {
+            enc = 255u;
+        }
+        snapshot->vbat_encoded = (uint8_t)enc;
+    } else {
+        snapshot->vbat_encoded = 0;
+    }
+    snapshot->discharge_session_end = discharge_session_end;
 }
 
 telemetry_trigger_t telemetry_trigger_from_state(const luminaire_state_t *state,

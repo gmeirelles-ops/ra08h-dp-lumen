@@ -11,8 +11,26 @@
 static uint32_t s_bateria_filtrada_mv;
 static bool s_bateria_filtrada_pronta;
 
+static bool battery_mv_valid(uint32_t mv)
+{
+    return mv >= BOARD_ADC_BATTERY_VALID_MIN_MV &&
+           mv <= BOARD_ADC_BATTERY_VALID_MAX_MV;
+}
+
+bool board_adc_battery_mv_valid(uint32_t battery_mv)
+{
+    return battery_mv_valid(battery_mv);
+}
+
 static uint32_t filtrar_battery_mv(uint32_t bruto)
 {
+    if (!battery_mv_valid(bruto)) {
+        if (s_bateria_filtrada_pronta) {
+            return s_bateria_filtrada_mv;
+        }
+        return 0;
+    }
+
     if (!s_bateria_filtrada_pronta) {
         s_bateria_filtrada_mv = bruto;
         s_bateria_filtrada_pronta = true;
@@ -177,6 +195,24 @@ void board_adc_init(void)
 #ifndef DP_LUMEN_PLATFORM_STUB
     platform_adc_init();
 #endif
+}
+
+void board_adc_boot_warmup(board_adc_readings_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+
+    for (unsigned i = 0; i < REDE_POLLS_ESTAVEIS; i++) {
+        board_adc_force_mains_poll();
+        board_adc_sample(out);
+        platform_tick_wait();
+    }
+
+    for (unsigned i = 0; i < 2; i++) {
+        board_adc_sample(out);
+        platform_tick_wait();
+    }
 }
 
 void board_adc_force_mains_poll(void)

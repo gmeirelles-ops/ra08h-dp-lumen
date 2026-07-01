@@ -16,11 +16,12 @@
 #define TELEMETRY_FLAG_LED_BATTERY     0x10u
 #define TELEMETRY_FLAG_LED_LOAD       0x20u
 #define TELEMETRY_FLAG_MODE_BATTERY   0x40u
-
-#define TELEMETRY_MAINS_RAIL_BASE_MV  8000u
-#define TELEMETRY_MAINS_RAIL_STEP_MV  16u
+#define TELEMETRY_FLAG_DISCHARGE_SESSION_END 0x80u
+#define TELEMETRY_FLAG_HEALTH_SESSION TELEMETRY_FLAG_DISCHARGE_SESSION_END
 
 uint8_t telemetry_encode_mains_rail(uint32_t mains_mv, bool mains_present);
+
+uint8_t telemetry_encode_vbat_encoded(uint32_t battery_mv);
 
 size_t telemetry_encode(const telemetry_snapshot_t *snapshot,
                         uint8_t *out, size_t capacidade);

@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "battery_band.h"
 #include "board_gpio.h"
 #include "button_policy.h"
 
@@ -10,8 +11,11 @@ static battery_band_hysteresis_t s_histerese_bateria;
 #define CRITICA_ESTAVEL_TICKS_FORCAR_OFF 40u
 /* 1 s com mesma faixa before de mudar LEDs de bateria/carga. */
 #define INDICADOR_BATERIA_ESTAVEL_TICKS    20u
+/* 5 s após reset: SPOTLIGHT permanece OFF (evita brownout pós-power). */
+#define LUMINAIRE_BOOT_GRACE_TICKS         100u
 
 static uint8_t s_ticks_critica_estavel;
+static uint16_t s_ticks_grace_boot;
 static battery_band_t s_bateria_indicador;
 static battery_band_t s_bateria_indicador_candidata;
 static uint8_t s_ticks_bateria_indicador;
@@ -23,6 +27,18 @@ static bool s_saida_led_carga;
 static bool bateria_bloqueia_carga(battery_band_t faixa)
 {
     return faixa == BATTERY_BAND_CRITICAL || faixa == BATTERY_BAND_ABSENT;
+}
+
+static void aplicar_grace_boot(luminaire_state_t *state)
+{
+    if (s_ticks_grace_boot > 0) {
+        state->load = LOAD_STATE_OFF;
+    }
+}
+
+bool luminaire_sm_boot_grace_active(void)
+{
+    return s_ticks_grace_boot > 0;
 }
 
 static void sincronizar_bateria_indicador(battery_band_t banda, bool congelar)
@@ -45,13 +61,24 @@ static void sincronizar_bateria_indicador(battery_band_t banda, bool congelar)
     }
 }
 
+static bool indicador_carga_ligado(operating_mode_t mode, battery_band_t banda)
+{
+    if (mode == OPERATING_MODE_AC_ACTIVE) {
+        return banda != BATTERY_BAND_CHARGED &&
+               banda != BATTERY_BAND_ABSENT &&
+               banda != BATTERY_BAND_CRITICAL;
+    }
+
+    return banda == BATTERY_BAND_CHARGED;
+}
+
 static void atualizar_indicadores(luminaire_state_t *state, bool congelar_bateria)
 {
     state->led_status = (state->mode == OPERATING_MODE_AC_ACTIVE);
     sincronizar_bateria_indicador(state->battery, congelar_bateria);
-    state->led_battery = (s_bateria_indicador == BATTERY_BAND_LOW ||
-                           s_bateria_indicador == BATTERY_BAND_CRITICAL);
-    state->led_load = (s_bateria_indicador == BATTERY_BAND_CHARGED);
+    /* led.battery segue a faixa classificada (mesmo campo UART batt=), sem debounce extra. */
+    state->led_battery = battery_band_led_battery_on(state->battery);
+    state->led_load = indicador_carga_ligado(state->mode, s_bateria_indicador);
 }
 
 static void entrar_emergencia_bateria(luminaire_state_t *state, bool teste_mantido_na_entrada)
@@ -83,6 +110,10 @@ static void aplicar_teste_momentaneo(luminaire_state_t *state,
                                                inputs->mains_present,
                                                critica);
     if (inputs->btn_test_held && acao == BTN_ACTION_ACCEPT) {
+        if (s_ticks_grace_boot > 0) {
+            state->load = LOAD_STATE_OFF;
+            return;
+        }
         state->load = LOAD_STATE_ON;
         if (diag_btn != NULL) {
             *diag_btn = DIAG_BTN_TEST;
@@ -127,6 +158,13 @@ static void aplicar_toggle_power_bateria(luminaire_state_t *state,
         return;
     }
 
+    if (s_ticks_grace_boot > 0) {
+        if (diag_btn != NULL) {
+            *diag_btn = DIAG_BTN_POWER_IGNORED;
+        }
+        return;
+    }
+
     if (state->load == LOAD_STATE_ON) {
         state->load = LOAD_STATE_OFF;
         s_ticks_critica_estavel = 0;
@@ -153,6 +191,7 @@ static void aplicar_toggle_power_bateria(luminaire_state_t *state,
 void luminaire_sm_init(luminaire_state_t *state, bool mains_present, uint32_t battery_mv)
 {
     battery_band_hysteresis_init(&s_histerese_bateria);
+    s_ticks_grace_boot = LUMINAIRE_BOOT_GRACE_TICKS;
     s_ticks_critica_estavel = 0;
     s_bateria_indicador = BATTERY_BAND_NORMAL;
     s_bateria_indicador_candidata = BATTERY_BAND_NORMAL;
@@ -163,7 +202,7 @@ void luminaire_sm_init(luminaire_state_t *state, bool mains_present, uint32_t ba
     s_saida_led_carga = false;
 
     state->mains = mains_present ? MAINS_STATE_PRESENT : MAINS_STATE_ABSENT;
-    state->battery = battery_band_from_mv(battery_mv, &s_histerese_bateria);
+    state->battery = battery_band_classify(battery_mv, mains_present, &s_histerese_bateria);
 
     if (mains_present) {
         entrar_rede_ativa(state);
@@ -175,6 +214,7 @@ void luminaire_sm_init(luminaire_state_t *state, bool mains_present, uint32_t ba
     s_bateria_indicador_candidata = state->battery;
     s_ticks_bateria_indicador = INDICADOR_BATERIA_ESTAVEL_TICKS;
     atualizar_indicadores(state, false);
+    aplicar_grace_boot(state);
 }
 
 void luminaire_sm_update(luminaire_state_t *state, const luminaire_inputs_t *inputs,
@@ -189,7 +229,8 @@ void luminaire_sm_update(luminaire_state_t *state, const luminaire_inputs_t *inp
     }
 
     state->mains = inputs->mains_present ? MAINS_STATE_PRESENT : MAINS_STATE_ABSENT;
-    state->battery = battery_band_from_mv(inputs->battery_mv, &s_histerese_bateria);
+    state->battery = battery_band_classify(inputs->battery_mv, inputs->mains_present,
+                                           &s_histerese_bateria);
 
     if (state->mode == OPERATING_MODE_AC_ACTIVE && !inputs->mains_present) {
         entrar_emergencia_bateria(state, inputs->btn_test_held);
@@ -226,6 +267,17 @@ void luminaire_sm_update(luminaire_state_t *state, const luminaire_inputs_t *inp
     bool congelar_indicadores = (state->mode == OPERATING_MODE_AC_ACTIVE) &&
                                 inputs->btn_test_held;
     atualizar_indicadores(state, congelar_indicadores);
+
+    if (s_ticks_grace_boot > 0) {
+        uint16_t antes = s_ticks_grace_boot;
+        s_ticks_grace_boot--;
+        aplicar_grace_boot(state);
+        if (antes == 1 &&
+            state->mode == OPERATING_MODE_BATTERY_EMERGENCY &&
+            !bateria_bloqueia_carga(state->battery)) {
+            state->load = LOAD_STATE_ON;
+        }
+    }
 }
 
 void luminaire_sm_apply_outputs(const luminaire_state_t *state)

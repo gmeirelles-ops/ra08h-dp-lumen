@@ -30,7 +30,8 @@ def open_port(port: str, baud: int) -> serial.Serial:
     return ser
 
 
-def stream_lines(ser: serial.Serial, dp_only: bool) -> None:
+def stream_lines(ser: serial.Serial, dp_only: bool, profile_only: bool,
+                 log_file) -> None:
     buf = bytearray()
     started = time.time()
     warned_idle = False
@@ -63,8 +64,15 @@ def stream_lines(ser: serial.Serial, dp_only: bool) -> None:
             if dp_only and not line.startswith(LINE_PREFIX):
                 continue
 
+            if profile_only and b"DP-LUMEN PROFILE" not in line:
+                continue
+
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
+
+            if log_file is not None:
+                log_file.buffer.write(line)
+                log_file.buffer.flush()
 
 
 def main() -> int:
@@ -76,26 +84,52 @@ def main() -> int:
         action="store_true",
         help="Hide lines that do not start with DP-LUMEN",
     )
+    parser.add_argument(
+        "--profile-only",
+        action="store_true",
+        help="Show/save only DP-LUMEN PROFILE lines (~1 line / 2 min)",
+    )
+    parser.add_argument(
+        "-o",
+        "--log",
+        metavar="FILE",
+        help="Append every emitted line to FILE (full session, not terminal scrollback)",
+    )
     args = parser.parse_args()
 
     print(f"Monitor: {args.port} @ {args.baud} baud (UART diag J2)")
+    if args.log:
+        print(f"Log file: {args.log}")
+    if args.profile_only:
+        print("Filter: PROFILE lines only (charge/discharge documentation)")
     print("DTR/RTS held low — no auto-reset. Ctrl+C to exit.")
     print("-" * 60)
+
+    log_fh = None
+    if args.log:
+        log_fh = open(args.log, "ab")
 
     try:
         ser = open_port(args.port, args.baud)
     except serial.SerialException as exc:
+        if log_fh is not None:
+            log_fh.close()
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
     try:
         with ser:
-            stream_lines(ser, args.dp_only)
+            stream_lines(ser, args.dp_only, args.profile_only, log_fh)
     except KeyboardInterrupt:
         print("\n--- monitor closed ---")
+        if args.log:
+            print(f"--- log saved: {args.log} ---")
     except serial.SerialException as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if log_fh is not None:
+            log_fh.close()
 
     return 0
 

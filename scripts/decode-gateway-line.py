@@ -11,6 +11,8 @@ Supported formats (auto-detected by payload length):
   legacy (2023): ChipId[8] + BTN_TYPE + battery_raw + btn0..3 (10–14 B) + RSSI
 
 Contract: specs/001-emergency-luminaire-firmware/contracts/telemetry-lora.md
+  specs/002-battery-adc-discharge-monitor/contracts/telemetry-lora-v13.md (legacy base 5400)
+  specs/003-battery-band-thresholds/contracts/telemetry-lora-v14.md (base 3800)
 """
 from __future__ import annotations
 
@@ -30,6 +32,11 @@ except ImportError:  # pragma: no cover
 PRODUCT_ID_DP_LUMEN = 4
 MAINS_RAIL_BASE_MV = 8000
 MAINS_RAIL_STEP_MV = 16
+VBAT_ENCODED_BASE_MV_V14 = 3800
+VBAT_ENCODED_BASE_MV_V13 = 5400
+VBAT_ENCODED_STEP_MV = 8
+BATTERY_PCT_BASE_MV = 3800
+BATTERY_PCT_FULL_MV = 6700
 
 FLAG_MAINS = 0x01
 FLAG_LOAD = 0x02
@@ -38,6 +45,7 @@ FLAG_LED_STATUS = 0x08
 FLAG_LED_BATTERY = 0x10
 FLAG_LED_LOAD = 0x20
 FLAG_MODE_BATTERY = 0x40
+FLAG_DISCHARGE_SESSION_END = 0x80
 
 LEGACY_PAYLOAD_MIN = 10
 LEGACY_PAYLOAD_MAX = 14
@@ -52,9 +60,17 @@ class DecodedDpLumen:
     product_id: int
     flags: int
     battery_pct: int
-    mains_rail: int
+    byte3: int
     rssi: int
     version: str
+
+    @property
+    def mains_rail(self) -> int:
+        return self.byte3 if not self.mode_battery else 0
+
+    @property
+    def vbat_encoded(self) -> int:
+        return self.byte3 if self.mode_battery else 0
 
     @property
     def mains_present(self) -> bool:
@@ -85,21 +101,41 @@ class DecodedDpLumen:
         return bool(self.flags & FLAG_MODE_BATTERY)
 
     @property
+    def discharge_session_end(self) -> bool:
+        return bool(self.flags & FLAG_DISCHARGE_SESSION_END)
+
+    @property
     def mains_mv(self) -> int:
         if self.mains_present and self.mains_rail > 0:
             return MAINS_RAIL_BASE_MV + self.mains_rail * MAINS_RAIL_STEP_MV
         return 0
 
+    @property
+    def vbat_mv(self) -> int:
+        if self.mode_battery:
+            base = (
+                VBAT_ENCODED_BASE_MV_V14
+                if self.version == "v1.4"
+                else VBAT_ENCODED_BASE_MV_V13
+            )
+            return base + self.vbat_encoded * VBAT_ENCODED_STEP_MV
+        return 0
+
     def format_line(self) -> str:
-        return (
-            f"DP-LUMEN-GW id={self.product_id} ver={self.version} "
-            f"mains={int(self.mains_present)} load={int(self.load_on)} "
-            f"panic={int(self.panic_active)} pct={self.battery_pct} "
-            f"led_s={int(self.led_status)} led_b={int(self.led_battery)} "
-            f"led_l={int(self.led_load)} mode_bat={int(self.mode_battery)} "
-            f"mains_rail={self.mains_rail} mains_mv={self.mains_mv} "
-            f"rssi={self.rssi} flags=0x{self.flags:02x}"
-        )
+        parts = [
+            f"DP-LUMEN-GW id={self.product_id} ver={self.version}",
+            f"mains={int(self.mains_present)} load={int(self.load_on)}",
+            f"panic={int(self.panic_active)} pct={self.battery_pct}",
+            f"led_s={int(self.led_status)} led_b={int(self.led_battery)}",
+            f"led_l={int(self.led_load)} mode_bat={int(self.mode_battery)}",
+        ]
+        if self.mode_battery:
+            parts.append(f"vbat_enc={self.vbat_encoded} vbat_mv={self.vbat_mv}")
+            parts.append(f"sess_end={int(self.discharge_session_end)}")
+        else:
+            parts.append(f"mains_rail={self.mains_rail} mains_mv={self.mains_mv}")
+        parts.append(f"rssi={self.rssi} flags=0x{self.flags:02x}")
+        return " ".join(parts)
 
 
 @dataclass(frozen=True)
@@ -147,10 +183,10 @@ def decode_dp_lumen(payload: bytes, rssi: int) -> DecodedDpLumen:
     if plen == 3:
         version = "v1.0"
         product_id, flags, battery_pct = payload
-        mains_rail = 0
+        byte3 = 0
     elif plen == 4:
-        version = "v1.1"
-        product_id, flags, battery_pct, mains_rail = payload
+        product_id, flags, battery_pct, byte3 = payload
+        version = "v1.4" if (flags & FLAG_MODE_BATTERY) else "v1.1"
     else:
         raise ValueError(f"unexpected dp-lumen payload length {plen}")
 
@@ -158,7 +194,7 @@ def decode_dp_lumen(payload: bytes, rssi: int) -> DecodedDpLumen:
         product_id=product_id,
         flags=flags,
         battery_pct=battery_pct,
-        mains_rail=mains_rail,
+        byte3=byte3,
         rssi=rssi,
         version=version,
     )
@@ -208,8 +244,9 @@ def decode_gateway_line(line: str) -> Union[DecodedDpLumen, DecodedLegacy]:
 def run_self_test() -> int:
     """Golden vectors for dp-lumen and legacy relay formats."""
     cases: list[tuple[str, list[int], int]] = [
-        ("dp-lumen AC idle", [4, 0x29, 100, 187], -72),
-        ("dp-lumen battery emergency", [4, 0x50, 26, 0], -80),
+        ("dp-lumen AC idle", [4, 0x09, 100, 187], -72),
+        ("dp-lumen battery emergency", [4, 0x50, 67, 243], -80),
+        ("dp-lumen battery session end", [4, 0xD0, 67, 243], -81),
         ("dp-lumen critical + mains", [4, 0x09, 0, 149], -65),
         ("dp-lumen v1.0", [4, 0x03, 55], -70),
         (

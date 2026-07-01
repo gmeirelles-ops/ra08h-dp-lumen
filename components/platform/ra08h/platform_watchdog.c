@@ -11,8 +11,23 @@
 
 #include "platform_uart.h"
 
-/* ~8 s at LSI — same as SDK iwdg_example (prescaler 256, reload 0x3FF). */
-#define IWDG_RELOAD_VALUE 0x3FFu
+/* ~32 s at LSI (prescaler 256, reload 0xFFF). Was 0x3FF (~8 s) — too tight with flash/LoRa. */
+#define IWDG_RELOAD_VALUE 0xFFFu
+#define IWDG_SR_READY_MASK 0xFu
+#define IWDG_SR_SPIN_MAX   1000000u
+
+static bool iwdg_periph_ready(void)
+{
+    uint32_t spins = 0;
+
+    while ((IWDG->SR & IWDG_SR_READY_MASK) != IWDG_SR_READY_MASK) {
+        if (++spins >= IWDG_SR_SPIN_MAX) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 static const char *reset_reason_text(uint32_t sr)
 {
@@ -51,6 +66,10 @@ void platform_watchdog_init(void)
 
 void platform_watchdog_feed(void)
 {
+    if (!iwdg_periph_ready()) {
+        return;
+    }
+
     iwdg_reload();
 }
 

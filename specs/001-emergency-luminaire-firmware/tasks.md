@@ -387,3 +387,72 @@ host unit tests pass.
 - [x] T129 [P] [US3] Update `tests/unit/test_telemetry_codec.c` and `quickstart.md` QS-09
 - [ ] T130 [US3] Bench QS-09 with updated `ra08h-dp-comm` gateway (hardware)
 
+## Phase 16: Phantom VBAT / coupled absent (2026-06-25)
+
+**Goal**: FR-029/FR-030 — classify open-J3 phantom as `absent` with mains present.
+
+- [x] T131 [P] [US6] `research.md` §19 — `COUPLED_ABSENT` window and bench matrix
+- [x] T132 [US6] Update `spec.md` FR-029/FR-030 and assumptions
+- [x] T133 [US6] `battery_band_classify()` + `battery_pct_classify()` with `mains_present`
+- [x] T134 [P] [US6] Host tests — phantom 6000 mV + mains → `absent`
+- [x] T135 [P] [US6] `implementation-notes.md` phantom matrix template; `quickstart.md` QS-13
+- [ ] T136 [US6] Bench revalidate QS-13, QS-06, QS-09 after flash (hardware)
+
+## Phase 17: Post-power stability / IWDG + boot grace (2026-06-25)
+
+**Goal**: Eliminate intermittent `iwdg` resets and lamp flash on power-on (firmware only).
+
+- [x] T137 [P] [US1] Defer `platform_watchdog_init()` + feed during init (`main.c`)
+- [x] T138 [US1] `LUMINAIRE_BOOT_GRACE_TICKS` — load OFF 5 s post-reset (`luminaire_sm.c`)
+- [x] T139 [P] `platform_adc_read()` WDT feed on EOC spin (`platform_init.c`)
+- [x] T140 [P] Host tests — boot grace blocks load; auto-on after grace (`test_luminaire_sm.c`)
+- [x] T141 [P] Docs — research §21, FR-012c, QS-22; defer QS-21/I-19/I-20
+- [ ] T142 [US1] Bench QS-22: 5 min AC on, zero/rare `iwdg`/`bor` (hardware)
+
+## Phase 18: Battery health via discharge (2026-06-25)
+
+**Goal**: Fleet SOH from passive discharge sessions + flash persistence.
+
+- [x] T143 [P] [US3] `research.md` §22 — discharge metrics, flash API, thresholds
+- [x] T144 [US3] `battery_discharge_health.c` — session, slope, SOH, classify
+- [x] T145 [P] [US3] `battery_health_store` + `platform_flash_store` (BHS1 v1)
+- [x] T146 [US3] Integrate loop + LoRa session-end + UART health fields
+- [x] T147 [P] [US3] Contracts + spec FR-043–047; LoRa byte 3 battery SOH
+- [x] T148 [P] Host tests `test_battery_discharge_health.c`
+- [ ] T149 [US3] Bench QS-24 discharge matrix (`implementation-notes.md`)
+
+## Phase 19: Operational reliability / memory / zero reset (2026-06-25)
+
+**Goal**: FR-049–055 — no unplanned IWDG/bor in 30 min soak; release memory budget; LoRa IRQ.
+
+### Documentation
+
+- [x] T150 Amend `spec.md` US7 + FR-049–055 + SC-014–016
+- [x] T151 `research.md` §23 + update §21 IRQ/timeout
+- [x] T152 `quickstart.md` QS-25 + QS-26
+
+### Reliability implementation
+
+- [x] T153 [P] WDT feed matrix in `implementation-notes.md`
+- [x] T154 IRQ in `tremo_it.c` + FR-050 comment
+- [x] T155 [P] Bounded `platform_watchdog_feed()` (IWDG SR spin limit)
+- [x] T156 `HardFault_Handler` diagnostic reset
+- [x] T157 Host test — `lora_radio_busy` clears after 3 s (stub)
+
+### Memory and build
+
+- [x] T158 [P] `release`/`bench` profiles — `diag_config.h` + Makefile
+- [x] T159 `scripts/check-firmware-size.sh` CI gate
+- [x] T160 [P] `.map` audit — top text/bss; no SDK trim (gain < 1 KB)
+
+### Alignment
+
+- [ ] T161 Coupled-absent LED oscillation on AC (hardware-dependent)
+- [x] T162 Bench log `lora_tx=fail` when send fails (profile bench)
+
+### Validation
+
+- [ ] T163 Bench QS-25 — 30 min × 3 (hardware)
+- [x] T164 CI QS-26 after release build
+- [x] T165 `implementation-notes.md` Phase 19 section
+

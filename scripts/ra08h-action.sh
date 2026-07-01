@@ -97,7 +97,7 @@ usage() {
 
 case "$1" in
     build)
-        make -C "$PROJECT_DIR" -j"$(nproc)"
+        make -C "$PROJECT_DIR" -j"$(nproc)" DP_LUMEN_BUILD_PROFILE="${DP_LUMEN_BUILD_PROFILE:-release}"
         ;;
     clean)
         make -C "$PROJECT_DIR" clean
@@ -112,7 +112,7 @@ case "$1" in
         fi
         ensure_tremo_loader_patched
         echo "Building firmware before flash…"
-        make -C "$PROJECT_DIR" -j"$(nproc)"
+        make -C "$PROJECT_DIR" -j"$(nproc)" DP_LUMEN_BUILD_PROFILE="${DP_LUMEN_BUILD_PROFILE:-release}"
         flash_firmware "$port"
         ;;
     monitor)

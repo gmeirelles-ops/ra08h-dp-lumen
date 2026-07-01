@@ -95,7 +95,7 @@ python3 scripts/decode-gateway-line.py --self-test
 Example output:
 
 ```text
-DP-LUMEN-GW id=4 ver=v1.1 mains=1 load=0 panic=0 pct=100 led_s=1 led_b=0 led_l=1 mode_bat=0 mains_rail=187 mains_mv=10992 rssi=-72 flags=0x29
+DP-LUMEN-GW id=4 ver=v1.1 mains=1 load=0 panic=0 pct=100 led_s=1 led_b=0 led_l=0 mode_bat=0 mains_rail=187 mains_mv=10992 rssi=-72 flags=0x09
 LEGACY-GW ver=legacy chip_id=12088eac0132b2c2 btn_type=1 battery_raw=88 btns=[1,1,1,1] rssi=-67
 ```
 

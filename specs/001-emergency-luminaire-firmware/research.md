@@ -401,7 +401,7 @@ high) while true battery (~7V) appeared under `mains_mv`.
 enter threshold 11.0 V — fixed with enter 10.0 V / exit 9.0 V.
 
 **After correct mapping + calibrated thresholds**: expect `mode=mains`, `mains=1`,
-`batt=charged`, `led=101` with AC on J1 and battery ~6.9 V on J3.
+`batt=charged`, `led=100` with AC on J1 and battery ~6.9 V on J3 (green OFF on AC when charged).
 
 ---
 
@@ -598,7 +598,233 @@ visible LED state and rail voltage without legacy ChipId frame size.
 
 ---
 
+## 19. Phantom VBAT / Coupled Absent (Phase 16 — 2026-06-25)
+
+**Decision**: Extend `battery_band_classify()` with `mains_present`. When mains is
+present and `bateria_mv` is in the **coupled-absent** window, classify as
+`Absent` **before** Charged/Normal/Low/Critical — even though the raw voltage
+falls inside the valid SLA range.
+
+| Constant | Provisional value | Rationale |
+|---|---|---|
+| `BATTERY_MV_COUPLED_ABSENT_MIN` | 6000 mV | Bench reports ~6.0 V on open J3 without pack (user + QS-13) |
+| `BATTERY_MV_COUPLED_ABSENT_HIGH_MAX` | 6699 mV (`CHARGED − 1`) | Do not overlap charged band — avoids 7.0–7.2 V flap with real pack on AC |
+
+**Rule** (evaluated after hard absent `< 4.5 V` / `> 8.5 V`):
+
+```text
+if mains_present && vbat_mv in [6000, 6699] mV → absent
+```
+
+Without mains, the same voltage follows normal band logic (real pack in emergency).
+
+**Operational effect when coupled absent**:
+
+- `led.load` OFF on AC (FR-029).
+- `battery_pct` = 0 in LoRa/UART interpretation.
+- Grid loss while still reading phantom on AC: no false auto-on from `charged`/`normal`
+  while `mains=1`; after mains absent, re-classify without coupled rule.
+
+**Bench matrix** (fill measured values in `implementation-notes.md`):
+
+| Scenario | Expected `batt` | `vbat_mv` (UART) — measure |
+|---|---|---|
+| J3 open, AC on | `absent` | ~6000–7200 (coupled) |
+| J3 open, AC off | `absent` if `< 4.5 V` or coupled high; else verify | TBD |
+| Pack UP645 ~6.0 V, AC on | `normal`/`low` if `< 6000 mV`; may read `absent` if ≥ 6000 mV on AC (trade-off) | TBD |
+| Pack charged ≥ 6.7 V, AC on | `charged` if `vbat_mv` > 7200 mV; else `absent` until bench refines | TBD |
+| Pack defective ~6 V, AC off | `normal`/`low` | TBD |
+
+**Alternatives rejected** (see plan Phase 16):
+
+- *Narrow charged only*: does not fix ~6 V phantom in `normal`.
+- *Hardware pull-down on sense*: PCB revision — not this slice.
+- *Impedance sag test*: phase 2 if bench shows overlap.
+
+**Action**: Re-run QS-13, QS-06, QS-09 after flash; refine `COUPLED_*` if multimeter
+vs UART shows systematic offset.
+
+---
+
+## 20. Battery presence — current sense & sag test (hardware analysis)
+
+**Decision (2026-06-25)**: dp-lumen **v0.0.1** has **no** current-measurement path to the
+MCU — only **IO8** (+VBAT) and **IO11** (+12V). Phantom ~6 V on open J3 is charger
+coupling on the sense divider, not readable as charge current.
+
+**Full analysis** (shunt placement, SPOTLIGHT sag safety, QS-21 bench):
+[`hardware-battery-presence.md`](./hardware-battery-presence.md).
+
+**Summary**:
+
+| Approach | v0.0.1 | Notes |
+|---|---|---|
+| Charge-current shunt + ADC | **No** | Best fix for v0.0.2 — series LM317 → +VBAT |
+| Mechanical J3 detect | **No** | Most robust long-term |
+| Active sag via `SPOTLIGHT` | GPIO only | **Bench-gated** (QS-21); do not ship until netlist + ΔV matrix OK |
+| Firmware `COUPLED_ABSENT` | **Yes** | Heuristic only; fails if phantom ≥ 6.7 V |
+
+**Backlog**: I-19 hardware shunt; I-20 QS-21 sag validation — **deferred** (no PCB revision planned); Phase 17 firmware stability implemented without sag path.
+
+---
+
+## 21. Post-power reset stability — IWDG and boot grace (Phase 17)
+
+**Trigger (2026-06-25)**: Bench logs show `reset_reason=iwdg` (`rst_sr=0x60`) after
+power-on; lamps flash briefly then device reboots. UART heartbeats often reach `stage=end`
+(intermittent reset, not permanent loop stall).
+
+### Evidence
+
+| Signal | Observation | Interpretation |
+|---|---|---|
+| `reset_reason=iwdg` | Repeated `DP-LUMEN BOOT` lines | Internal watchdog expired without reload (was ~8 s; Phase 19 → ~32 s) |
+| Brief lamp ON | GPIO defaults LOW until `luminaire_sm_apply_outputs()` | Load spike + reset recycles outputs |
+| `mode=mains` after warm-up | Phase 16 `board_adc_boot_warmup()` | False battery-on-boot mitigated |
+| `vbat_mv` ~6.9–7.2 V, J3 open | `batt` charged/absent oscillation | Phantom J3 — not primary reset cause |
+
+### Boot sequence (firmware)
+
+```text
+platform_init → GPIO/ADC → lora_radio_init → [feed WDT]
+board_adc_boot_warmup → [feed WDT] → luminaire_sm_init → apply_outputs → [feed WDT]
+platform_watchdog_init() → while(1) 50 ms loop → platform_watchdog_feed()
+```
+
+**Decision D1 — Safe IWDG**: Start IWDG immediately before main loop; call
+`platform_watchdog_feed()` after `lora_radio_init`, `board_adc_boot_warmup`, and first
+`luminaire_sm_apply_outputs`. Timeout **~32 s** (`reload 0xFFF`, prescaler 256) as of
+Phase 19; was ~8 s (`0x3FF`) in Phase 17.
+
+**Decision D1b — IRQ root cause (Phase 19)**: `tremo_it.c` lacked `LORA_IRQHandler` and
+`RTC_IRQHandler` → `RadioOnDioIrq` / `RtcOnIrq` never ran → first LoRa TX after boot
+suppress could block in `SX126xWaitOnBusy` without WDT feed → `reset_reason=iwdg` at
+`tick≈1195` / `telem_sup≈5`.
+
+**Decision D2 — Boot grace**: For `LUMINAIRE_BOOT_GRACE_TICKS` (100 × 50 ms = **5 s**)
+after reset, `SPOTLIGHT` MUST remain OFF even in `BatteryEmergency`. Indicators and UART
+follow SM; `btn.test` / `btn.power` lamp actions blocked. After grace expires, FR-012b
+auto-on applies if still in battery mode without absent/critical.
+
+**Decision D4 — ADC spin**: `platform_adc_read()` feeds WDT every 16K iterations while
+waiting for EOC (avoids long busy-wait without reload).
+
+### Ranked hypotheses (firmware scope)
+
+| # | Hypothesis | Fix |
+|---|---|---|
+| H1 | Init/loop > 8 s without WDT feed | D1 + D4 |
+| H2 | SPOTLIGHT ON at boot → brownout | D2 boot grace |
+| H3 | LoRa TX brownout at 14 dBm | Keep 14 dBm; existing boot TX suppress 60 s |
+| H4 | `Radio.IrqProcess` blocks loop | IRQ vectors + bounded BUSY/SPI waits (§23) |
+| H5 | Phantom J3 oscillation | Phase 16 coupled absent — hardware deferred |
+| H6 | Missing LoRa/RTC IRQ | `LORA_IRQHandler` + `RTC_IRQHandler` in `tremo_it.c` (Phase 19) |
+
+**Bench**: QS-22 — 5 min AC on J1, zero or rare `iwdg`/`bor`; no lamp flash first 5 s.
+
+**Deferred**: QS-21 sag bench, I-19 shunt, I-20 sag firmware — product will not revise PCB soon.
+
+---
+
 No `NEEDS CLARIFICATION` remains for planning. Open hardware confirmations (not blockers):
 RF-switch pins vs schematic, final `product_id`, battery% curve vs measured SOC,
 absent-band thresholds after first bench with charger coupling.
 **Panic gesture**: validated against reference — dp-lumen uses adapted long-press/bit2 model (§8.8).
+
+---
+
+## 22. Battery health via discharge time (Phase 18)
+
+**Problem**: On AC, `vbat_mv` is unreliable (phantom J3, §19–20). v0.0.1 has no charge-current
+sense. Fleet cannot know pack SOC/SOH from voltage alone while charging.
+
+**Decision**: Passive **discharge session** monitoring when `mode=battery` **and** `load=on`
+(real lamp load). Metrics:
+
+| Metric | Description |
+|---|---|
+| `t_to_low_sec` | Time under load until `BATTERY_BAND_LOW` (≤ 5.8 V) |
+| `slope_mv_per_min` | dV/dt over rolling 5 min window |
+| `soh_pct` | `100 × t_to_low / baseline_t_to_low` (first valid session sets baseline) |
+
+**Provisional thresholds** (calibrate QS-24):
+
+- `T_NOM_SEC` = 1800 (30 min) — good UP645 @ lamp load
+- `T_MIN_SEC` = 600 (10 min) — replace candidate
+- Lamp load ~400–500 mA estimated (2× LED @ 6 V, schematic); no shunt — estimate only
+
+**Persistence** (`battery_health_store`, flash page `0x0801F000`):
+
+- Schema `BHS1` v1, CRC16, ring of 8 sessions, `baseline_t_to_low_sec`
+- Tremo API: `flash_erase_page` + `flash_program_bytes` ([`tremo_flash.h`](/sdk/drivers/peripheral/inc/tremo_flash.h))
+
+**LoRa v1.2 encoding** (wire-compatible 4-byte payload):
+
+- AC: byte 3 = `mains_rail` (unchanged)
+- Battery: byte 3 = `battery_soh_pct` (255 = unknown)
+- `status_flags` bit 7 (`0x80`) = health session-end uplink
+
+**UART**: `health=`, `soh=`, `t_low=`, `slope=` appended to diagnostic line.
+
+**Alternatives rejected**:
+
+- *AC sag pulse* (QS-21): phantom J3 — deferred
+- *Forced discharge on AC*: brownout / FR-012a violation
+- *Coulomb counting*: no current ADC on v0.0.1
+
+---
+
+## 23. Operational reliability hardening — zero unplanned reset (Phase 19)
+
+**Trigger (2026-06-25)**: Soak logs show healthy loop (`stage=end`, `lora_busy=0`) until
+`telem_sup` reaches ~0 (~60 s post-boot); then `reset_reason=iwdg` without prior `stall`.
+
+### Root cause (confirmed)
+
+| Layer | Defect | Effect |
+|---|---|---|
+| `tremo_it.c` | No `LORA_IRQHandler` / `RTC_IRQHandler` | TX done / RTC timeout never processed |
+| SDK `sx1262-board.c` | Infinite `while (BUSY)` / SPI spin | Blocks main loop inside `Radio.Send` |
+| IWDG | Feed only at loop end during block | Timeout fires mid-telemetry |
+
+### Decisions
+
+**D1 — Mandatory IRQ vectors** (FR-050): Implement handlers per SDK pingpong example.
+
+**D2 — Bounded peripheral waits** (FR-051): Fork `components/connectivity/sx1262-board.c`
+with spin limits + `platform_watchdog_feed()` every 16K iterations.
+
+**D3 — Central WDT feed policy** (FR-049, FR-052):
+
+```text
+Arm: before while(1)
+Per tick: feed at start + end
+Long ops: lora_process, lora_send, flash erase/program, adc EOC, sx1262 busy/spi
+Timeout: prescaler 256, reload 0xFFF (~32 s)
+```
+
+**D4 — Build profiles** (FR-053):
+
+| Profile | Macros | Use |
+|---|---|---|
+| `release` (default) | `DP_LUMEN_MONITOR_LOG`, no `DP_LUMEN_LOOP_DEBUG` | Fleet flash, CI size gate |
+| `bench` | + `DP_LUMEN_LOOP_DEBUG` | Stall/LoRa stage DBG |
+
+**D5 — LoRa TX watchdog** (FR-054): `lora_radio_busy` clears after 3 s; supervision continues.
+
+**D6 — Fault handlers**: `HardFault_Handler` triggers `NVIC_SystemReset()` instead of
+infinite hang (masks real fault as `iwdg`).
+
+**D7 — Memory budget** (SC-015): Release image `text ≤ 30 KB`, `bss ≤ 5 KB`; primary lever
+is disabling `LOOP_DEBUG` in release (saves snprintf paths + DBG strings).
+
+### Bench
+
+- **QS-25**: 30 min AC soak × 3 runs — zero `iwdg`/`bor`, gateway frame after ~60 s.
+- **QS-26**: CI `scripts/check-firmware-size.sh` after release build.
+
+### Alternatives rejected
+
+- *Disable IWDG*: removes safety net for real stalls.
+- *Synchronous LoRa TX in init*: violates FR-039; brownout risk.
+- *Strip all UART strings for size*: harms field diagnosis — prefer profile split only.

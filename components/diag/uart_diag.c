@@ -28,9 +28,11 @@ typedef struct {
 static uart_diag_cache_t s_cache;
 static bool s_cache_valid;
 static uint32_t s_ultima_emissao_ms;
+static bool s_lora_tx_fail;
 
 static void uart_diag_emit(const luminaire_state_t *state, diag_button_t btn,
-                             uint32_t mains_mv, uint32_t battery_mv);
+                             uint32_t mains_mv, uint32_t battery_mv,
+                             const battery_discharge_monitor_view_t *monitor);
 
 static const char *texto_modo(operating_mode_t modo)
 {
@@ -123,6 +125,12 @@ void uart_diag_init(void)
     memset(&s_cache, 0, sizeof(s_cache));
     s_cache_valid = false;
     s_ultima_emissao_ms = 0;
+    s_lora_tx_fail = false;
+}
+
+void uart_diag_set_lora_tx_fail(bool failed)
+{
+    s_lora_tx_fail = failed;
 }
 
 static bool heartbeat_devido(void)
@@ -135,7 +143,8 @@ static bool heartbeat_devido(void)
 }
 
 void uart_diag_poll(const luminaire_state_t *state, diag_button_t btn,
-                    uint32_t mains_mv, uint32_t battery_mv)
+                    uint32_t mains_mv, uint32_t battery_mv,
+                    const battery_discharge_monitor_view_t *monitor)
 {
     if (state == NULL) {
         return;
@@ -145,6 +154,7 @@ void uart_diag_poll(const luminaire_state_t *state, diag_button_t btn,
     (void)btn;
     (void)mains_mv;
     (void)battery_mv;
+    (void)monitor;
     return;
 #endif
 
@@ -152,14 +162,20 @@ void uart_diag_poll(const luminaire_state_t *state, diag_button_t btn,
         s_cache_valid = false;
     }
 
-    uart_diag_emit(state, btn, mains_mv, battery_mv);
+    uart_diag_emit(state, btn, mains_mv, battery_mv, monitor);
 }
 
 static void uart_diag_emit(const luminaire_state_t *state, diag_button_t btn,
-                             uint32_t mains_mv, uint32_t battery_mv)
+                             uint32_t mains_mv, uint32_t battery_mv,
+                             const battery_discharge_monitor_view_t *monitor)
 {
-    char linha[160];
+    char linha[192];
     char triplo_led[4];
+    uint16_t sess_dur = 0;
+    uint16_t t_low = 0;
+    int16_t slope = 0;
+    uint16_t vbat_start = 0;
+    uint16_t vbat_end = 0;
 
     if (state == NULL) {
         return;
@@ -173,13 +189,22 @@ static void uart_diag_emit(const luminaire_state_t *state, diag_button_t btn,
         return;
     }
 
+    if (monitor != NULL) {
+        sess_dur = monitor->sess_dur;
+        t_low = monitor->t_to_low_sec;
+        slope = monitor->slope_mv_per_min;
+        vbat_start = monitor->vbat_start_mv;
+        vbat_end = monitor->vbat_end_mv;
+    }
+
     triplo_led[0] = state->led_status ? '1' : '0';
     triplo_led[1] = state->led_battery ? '1' : '0';
     triplo_led[2] = state->led_load ? '1' : '0';
     triplo_led[3] = '\0';
 
     snprintf(linha, sizeof(linha),
-             "DP-LUMEN mode=%s mains=%d batt=%s load=%s led=%s btn=%s mains_mv=%u vbat_mv=%u\r\n",
+             "DP-LUMEN mode=%s mains=%d batt=%s load=%s led=%s btn=%s mains_mv=%u "
+             "vbat_mv=%u sess_dur=%u t_low=%u slope=%d vbat_start=%u vbat_end=%u%s\r\n",
              texto_modo(state->mode),
              state->mains == MAINS_STATE_PRESENT ? 1 : 0,
              texto_faixa_bateria(state->battery),
@@ -187,7 +212,18 @@ static void uart_diag_emit(const luminaire_state_t *state, diag_button_t btn,
              triplo_led,
              texto_botao(btn),
              (unsigned)mains_mv,
-             (unsigned)battery_mv);
+             (unsigned)battery_mv,
+             (unsigned)sess_dur,
+             (unsigned)t_low,
+             (int)slope,
+             (unsigned)vbat_start,
+             (unsigned)vbat_end,
+#ifdef DP_LUMEN_LOOP_DEBUG
+             s_lora_tx_fail ? " lora_tx=fail" : ""
+#else
+             ""
+#endif
+             );
 
     platform_uart_write(linha, strlen(linha));
     s_ultima_emissao_ms = platform_millis();
