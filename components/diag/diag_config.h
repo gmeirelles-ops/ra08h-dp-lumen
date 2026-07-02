@@ -3,8 +3,8 @@
 
 /*
  * Build profiles (FR-053) — set via Makefile:
- *   DP_LUMEN_BUILD_PROFILE=release  (default) — product UART lines only
- *   DP_LUMEN_BUILD_PROFILE=bench    — adds LOOP_DEBUG stage heartbeats
+ *   DP_LUMEN_BUILD_PROFILE=release  (default) — silent UART (production)
+ *   DP_LUMEN_BUILD_PROFILE=bench    — product UART + DBG + PROFILE logs
  *
  * Manual override: uncomment DP_LUMEN_TRACE for deep trace (very verbose).
  */
@@ -12,9 +12,6 @@
 #if defined(DP_LUMEN_BUILD_BENCH)
 #define DP_LUMEN_MONITOR_LOG
 #define DP_LUMEN_LOOP_DEBUG 1
-#define DP_LUMEN_BOOT_LOG    1
-#else
-#define DP_LUMEN_MONITOR_LOG
 #define DP_LUMEN_BOOT_LOG    1
 #endif
 

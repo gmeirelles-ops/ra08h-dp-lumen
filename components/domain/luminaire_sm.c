@@ -72,12 +72,20 @@ static bool indicador_carga_ligado(operating_mode_t mode, battery_band_t banda)
     return banda == BATTERY_BAND_CHARGED;
 }
 
+static bool indicador_bateria_ligado(operating_mode_t mode, battery_band_t banda)
+{
+    if (mode == OPERATING_MODE_BATTERY_EMERGENCY) {
+        return banda != BATTERY_BAND_ABSENT;
+    }
+
+    return battery_band_led_battery_on(banda);
+}
+
 static void atualizar_indicadores(luminaire_state_t *state, bool congelar_bateria)
 {
     state->led_status = (state->mode == OPERATING_MODE_AC_ACTIVE);
     sincronizar_bateria_indicador(state->battery, congelar_bateria);
-    /* led.battery segue a faixa classificada (mesmo campo UART batt=), sem debounce extra. */
-    state->led_battery = battery_band_led_battery_on(state->battery);
+    state->led_battery = indicador_bateria_ligado(state->mode, state->battery);
     state->led_load = indicador_carga_ligado(state->mode, s_bateria_indicador);
 }
 

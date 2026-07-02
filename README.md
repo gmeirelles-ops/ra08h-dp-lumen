@@ -78,6 +78,11 @@ Não executar flash/erase sem autorização explícita (AGENTS.md).
 Identificadores C e strings UART de produto estão em **inglês** (`luminaire_sm`, `uart_diag`, …).
 Política vigente: [`nomenclatura-codigo.md`](specs/001-emergency-luminaire-firmware/nomenclatura-codigo.md).
 
+## Documentação para engenharia
+
+Comportamento completo do firmware em produção (modos, LEDs, bateria, LoRa, build):
+[`docs/COMPORTAMENTO-PRODUTO.md`](docs/COMPORTAMENTO-PRODUTO.md).
+
 Estrutura principal:
 
 ```text

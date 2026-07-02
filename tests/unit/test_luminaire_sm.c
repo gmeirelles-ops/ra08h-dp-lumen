@@ -45,6 +45,7 @@ static void teste_qs03_queda_rede_auto_liga(void)
     ASSERT(state.mode == OPERATING_MODE_BATTERY_EMERGENCY);
     ASSERT(state.load == LOAD_STATE_ON);
     ASSERT(state.led_status == false);
+    ASSERT(state.led_battery == true);
     ASSERT(state.led_load == true);
 }
 
@@ -115,7 +116,7 @@ static void teste_qs003_led_normal_55v(void)
     tick_simples(&state, inputs);
     ASSERT(state.mode == OPERATING_MODE_BATTERY_EMERGENCY);
     ASSERT(state.battery == BATTERY_BAND_NORMAL);
-    ASSERT(state.led_battery == false);
+    ASSERT(state.led_battery == true);
 }
 
 static void teste_qs05_led_bateria_baixa(void)
@@ -300,6 +301,7 @@ static void teste_queda_rede_bateria_ausente(void)
     ASSERT(state.mode == OPERATING_MODE_BATTERY_EMERGENCY);
     ASSERT(state.battery == BATTERY_BAND_ABSENT);
     ASSERT(state.load == LOAD_STATE_OFF);
+    ASSERT(state.led_battery == false);
     ASSERT(state.led_load == false);
 }
 
@@ -376,6 +378,7 @@ static void teste_boot_bateria_auto_liga(void)
     ASSERT(!luminaire_sm_boot_grace_active());
     ASSERT(state.load == LOAD_STATE_ON);
     ASSERT(state.led_status == false);
+    ASSERT(state.led_battery == true);
 }
 
 int main(void)
